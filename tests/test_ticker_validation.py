@@ -72,10 +72,16 @@ def _make_yf_ticker(history_rows: int):
     return mock_ticker
 
 
-def test_validate_us_ticker_passes_when_yfinance_returns_rows():
-    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
-        mk.return_value = _make_yf_ticker(history_rows=5)
+def test_validate_us_ticker_passes_and_does_not_consult_akshare():
+    """Suffix-dispatch contract: tickers without .SH/.SS/.SZ/.HK skip the
+    akshare probe entirely and only consult yfinance."""
+    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf, \
+         patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak_a, \
+         patch("tradingagents.dataflows.ticker_validation.ak.stock_hk_hist") as mk_ak_hk:
+        mk_yf.return_value = _make_yf_ticker(history_rows=5)
         assert validate_ticker("AAPL") == "AAPL"
+        mk_ak_a.assert_not_called()
+        mk_ak_hk.assert_not_called()
 
 
 def test_validate_us_ticker_blocks_when_yfinance_returns_empty():
@@ -167,6 +173,20 @@ def test_validate_akshare_connectionerror_falls_back_to_yfinance_only():
         mk_ak.side_effect = ConnectionResetError("akshare flaky")
         mk_yf.return_value = _make_yf_ticker(history_rows=20)
         # akshare inconclusive, yfinance has rows → pass.
+        assert validate_ticker("601988.SH") == "601988.SH"
+
+
+def test_validate_both_probes_inconclusive_passes_through():
+    """When both akshare AND yfinance error out (e.g. an upstream outage),
+    validate_ticker passes the ticker through rather than false-positive
+    blocking. Captures the 'inconclusive ≠ block' contract end-to-end."""
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.side_effect = ConnectionResetError("akshare flaky")
+        mock_yf_ticker = MagicMock()
+        mock_yf_ticker.history.side_effect = ConnectionError("yfinance flaky")
+        mk_yf.return_value = mock_yf_ticker
+        # Both probes inconclusive → no raise, ticker passes through.
         assert validate_ticker("601988.SH") == "601988.SH"
 
 
