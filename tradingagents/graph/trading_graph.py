@@ -41,6 +41,10 @@ _DEFAULT_FALLBACK_CHAINS: Dict[str, List[str]] = {
 from tradingagents.agents import *
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.agents.utils.memory import TradingMemoryLog
+from tradingagents.dataflows.ticker_validation import (
+    TickerNotFoundError,
+    validate_ticker,
+)
 from tradingagents.dataflows.utils import safe_ticker_component
 from tradingagents.agents.utils.agent_states import (
     AgentState,
@@ -364,10 +368,14 @@ class TradingAgentsGraph:
     def propagate(self, company_name, trade_date):
         """Run the trading agents graph for a company on a specific date.
 
-        When ``checkpoint_enabled`` is set in config, the graph is recompiled
-        with a per-ticker SqliteSaver so a crashed run can resume from the last
-        successful node on a subsequent invocation with the same ticker+date.
+        Validates the ticker first (raises ``TickerNotFoundError`` on miss
+        and normalises common suffix variants like ``.SSE`` → ``.SH``);
+        then, when ``checkpoint_enabled`` is set in config, recompiles the
+        graph with a per-ticker SqliteSaver so a crashed run can resume
+        from the last successful node on a subsequent invocation with the
+        same ticker+date.
         """
+        company_name = validate_ticker(company_name)
         self.ticker = company_name
 
         # Resolve any pending memory-log entries for this ticker before the pipeline runs.
