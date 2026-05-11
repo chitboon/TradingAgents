@@ -88,9 +88,21 @@ def test_validate_us_ticker_blocks_when_yfinance_returns_empty():
 
 def test_validate_yfinance_connectionerror_does_not_block():
     """Inconclusive ≠ block. Network errors give the benefit of the doubt."""
+    # _make_yf_ticker can't express .side_effect, so construct manually.
     mock_ticker = MagicMock()
     mock_ticker.history.side_effect = ConnectionError("transient")
     with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
         mk.return_value = mock_ticker
         # Should NOT raise — probe was inconclusive, allow through.
         assert validate_ticker("AAPL") == "AAPL"
+
+
+def test_validate_ticker_block_preserves_requested_and_normalised_separately():
+    """When the requested ticker has a non-canonical suffix, the error
+    should carry BOTH the original (`requested`) and the normalised form."""
+    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
+        mk.return_value = _make_yf_ticker(history_rows=0)
+        with pytest.raises(TickerNotFoundError) as exc:
+            validate_ticker("000001.SHE")
+        assert exc.value.requested == "000001.SHE"
+        assert exc.value.normalised == "000001.SZ"

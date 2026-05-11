@@ -13,6 +13,7 @@ validation-design.md``.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import List, Tuple
 
 import yfinance as yf
@@ -28,9 +29,27 @@ _SUFFIX_NORMALISATION = {
     "SHE": "SZ",  # Shenzhen (Reuters style)
 }
 
-# Sentinel verdicts for the probe table.
-_EMPTY = "0 rows"
-_INCONCLUSIVE = "inconclusive (probe error)"
+@dataclass(frozen=True)
+class _Verdict:
+    """A probe's outcome. ``is_empty`` drives the blocking decision;
+    ``label`` is the human-readable string that ends up in the error
+    message. Keeping the two concerns separate avoids the trap where
+    two probes happen to share the same label and the gate silently
+    over- or under-blocks."""
+
+    label: str
+    is_empty: bool = False
+
+    def __str__(self) -> str:
+        return self.label
+
+
+_EMPTY = _Verdict("0 rows", is_empty=True)
+_INCONCLUSIVE = _Verdict("inconclusive (probe error)")
+
+# yfinance probe window. Long enough to span a typical CN/HK
+# trading-holiday cluster; short enough to be cheap.
+_YF_PROBE_PERIOD = "30d"
 
 
 class TickerNotFoundError(ValueError):
@@ -44,7 +63,7 @@ class TickerNotFoundError(ValueError):
         self,
         requested: str,
         normalised: str,
-        probes: List[Tuple[str, str]],
+        probes: List[Tuple[str, "_Verdict"]],
     ):
         self.requested = requested
         self.normalised = normalised
@@ -81,17 +100,17 @@ def normalize_ticker(ticker: str) -> str:
     return f"{code}.{canonical}"
 
 
-def _probe_yfinance(ticker: str) -> str:
+def _probe_yfinance(ticker: str) -> _Verdict:
     """Return ``_EMPTY`` if Yahoo recognises nothing, ``_INCONCLUSIVE``
     if the probe itself errored, else a descriptive non-empty verdict."""
     try:
-        df = yf.Ticker(ticker).history(period="30d")
+        df = yf.Ticker(ticker).history(period=_YF_PROBE_PERIOD)
     except Exception as e:  # network, parse, anything
         logger.warning("yfinance probe errored for %s: %s", ticker, e)
         return _INCONCLUSIVE
     if df is None or len(df) == 0:
         return _EMPTY
-    return f"{len(df)} rows"
+    return _Verdict(f"{len(df)} rows")
 
 
 def validate_ticker(ticker: str) -> str:
@@ -105,17 +124,19 @@ def validate_ticker(ticker: str) -> str:
     """
     requested = ticker
     normalised = normalize_ticker(ticker)
-    probes: List[Tuple[str, str]] = []
+    probes: List[Tuple[str, _Verdict]] = []
 
     # Default path — yfinance for everything (US, no-suffix, unknown
     # suffix). Per-market akshare probes are layered on in subsequent
     # tasks for .SH/.SS/.SZ/.HK.
     yf_verdict = _probe_yfinance(normalised)
-    probes.append(("yfinance Ticker.history(period='30d')", yf_verdict))
+    probes.append(
+        (f"yfinance Ticker.history(period='{_YF_PROBE_PERIOD}')", yf_verdict)
+    )
 
-    # Block only when every probe is _EMPTY. Inconclusive or non-empty
-    # verdicts pass.
-    if all(v == _EMPTY for _, v in probes):
+    # Block only when every probe is authoritatively empty. Inconclusive
+    # or non-empty verdicts pass.
+    if all(v.is_empty for _, v in probes):
         raise TickerNotFoundError(
             requested=requested,
             normalised=normalised,
