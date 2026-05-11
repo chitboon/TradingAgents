@@ -13,6 +13,21 @@ from .utils import safe_ticker_component
 logger = logging.getLogger(__name__)
 
 
+def normalize_ticker_for_yfinance(ticker: str) -> str:
+    """Translate exchange suffix variants yfinance does not accept.
+
+    Different platforms use ``.SH`` or ``.SS`` interchangeably for the
+    Shanghai exchange; yfinance only accepts ``.SS``. We normalise here
+    so user input from any source resolves to a fetchable symbol.
+    """
+    if not ticker or "." not in ticker:
+        return ticker
+    code, suffix = ticker.rsplit(".", 1)
+    if suffix.upper() == "SH":
+        return f"{code}.SS"
+    return ticker
+
+
 def yf_retry(func, max_retries=3, base_delay=2.0):
     """Execute a yfinance call with exponential backoff on rate limits.
 
@@ -48,10 +63,15 @@ def _clean_dataframe(data: pd.DataFrame) -> pd.DataFrame:
 def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     """Fetch OHLCV data with caching, filtered to prevent look-ahead bias.
 
-    Downloads 15 years of data up to today and caches per symbol. On
-    subsequent calls the cache is reused. Rows after curr_date are
-    filtered out so backtests never see future prices.
+    Caches one CSV per symbol and reuses it whenever it already covers
+    ``curr_date``. Previously the cache filename embedded today's date,
+    so a fresh 5-year history was re-downloaded every calendar day even
+    though existing cached data already covered the requested range.
     """
+    # ``.SH`` → ``.SS`` so users can paste tickers in either Shanghai
+    # convention. yfinance only accepts ``.SS``.
+    symbol = normalize_ticker_for_yfinance(symbol)
+
     # Reject ticker values that would escape the cache directory when
     # interpolated into the cache filename (e.g. ``../../tmp/x``).
     safe_symbol = safe_ticker_component(symbol)
@@ -59,21 +79,30 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     config = get_config()
     curr_date_dt = pd.to_datetime(curr_date)
 
-    # Cache uses a fixed window (15y to today) so one file per symbol
-    today_date = pd.Timestamp.today()
-    start_date = today_date - pd.DateOffset(years=5)
-    start_str = start_date.strftime("%Y-%m-%d")
-    end_str = today_date.strftime("%Y-%m-%d")
-
     os.makedirs(config["data_cache_dir"], exist_ok=True)
     data_file = os.path.join(
         config["data_cache_dir"],
-        f"{safe_symbol}-YFin-data-{start_str}-{end_str}.csv",
+        f"{safe_symbol}-YFin-data.csv",
     )
 
+    data = None
     if os.path.exists(data_file):
-        data = pd.read_csv(data_file, on_bad_lines="skip", encoding="utf-8")
-    else:
+        try:
+            cached = pd.read_csv(data_file, on_bad_lines="skip", encoding="utf-8")
+            cached_dates = pd.to_datetime(cached["Date"], errors="coerce")
+            if cached_dates.notna().any() and cached_dates.max() >= curr_date_dt:
+                data = cached
+        except Exception as e:  # corrupt CSV — refetch
+            logger.warning("Cached OHLCV for %s unreadable (%s); refetching.", safe_symbol, e)
+
+    if data is None:
+        today_date = pd.Timestamp.today()
+        # Need ~5y of history before curr_date for long-window indicators (200 SMA).
+        start_date = min(curr_date_dt, today_date) - pd.DateOffset(years=5)
+        end_date = max(curr_date_dt, today_date)
+        start_str = start_date.strftime("%Y-%m-%d")
+        end_str = end_date.strftime("%Y-%m-%d")
+
         data = yf_retry(lambda: yf.download(
             symbol,
             start=start_str,

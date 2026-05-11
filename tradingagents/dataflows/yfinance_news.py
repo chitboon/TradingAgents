@@ -4,7 +4,7 @@ import yfinance as yf
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
 
-from .stockstats_utils import yf_retry
+from .stockstats_utils import yf_retry, normalize_ticker_for_yfinance
 
 
 def _extract_article_data(article: dict) -> dict:
@@ -65,7 +65,7 @@ def get_news_yfinance(
         Formatted string containing news articles
     """
     try:
-        stock = yf.Ticker(ticker)
+        stock = yf.Ticker(normalize_ticker_for_yfinance(ticker))
         news = yf_retry(lambda: stock.get_news(count=20))
 
         if not news:
@@ -120,12 +120,13 @@ def get_global_news_yfinance(
     Returns:
         Formatted string containing global news articles
     """
-    # Search queries for macro/global news
+    # Search queries for macro/global news. Two high-signal queries that
+    # together cover both market action and policy / inflation context;
+    # previously this list had four queries which roughly doubled the
+    # latency of the news phase without adding new signal.
     search_queries = [
-        "stock market economy",
-        "Federal Reserve interest rates",
-        "inflation economic outlook",
-        "global markets trading",
+        "stock market economy inflation",
+        "Federal Reserve interest rates outlook",
     ]
 
     all_news = []

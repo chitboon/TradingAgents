@@ -30,6 +30,10 @@ dependencies = [
     "tqdm>=4.67.1",
     "typing-extensions>=4.14.0",
     "yfinance>=0.2.63",
+    # Eastmoney-backed Chinese-language news for HK / Shanghai / Shenzhen
+    # tickers. Imported lazily inside the news vendor — pip-installs only
+    # matter when the auto-router hits a .HK / .SS / .SZ symbol.
+    "akshare>=1.18",
 ]
 
 [project.scripts]
