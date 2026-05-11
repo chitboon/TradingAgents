@@ -25,6 +25,10 @@ from rich.align import Align
 from rich.rule import Rule
 
 from tradingagents.graph.trading_graph import TradingAgentsGraph
+from tradingagents.dataflows.ticker_validation import (
+    TickerNotFoundError,
+    validate_ticker,
+)
 from tradingagents.default_config import DEFAULT_CONFIG
 from cli.models import AnalystType
 from cli.utils import *
@@ -949,6 +953,16 @@ def run_analysis(
     """
     if selections is None:
         selections = get_user_selections()
+
+    # Pre-flight: abort on invalid ticker BEFORE instantiating LLM
+    # clients or building the graph. validate_ticker also normalises
+    # suffix variants (.SSE → .SH) so the rest of the run uses the
+    # canonical form.
+    try:
+        selections["ticker"] = validate_ticker(selections["ticker"])
+    except TickerNotFoundError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2)
 
     selections["analyst_report_cache_enabled"] = analyst_cache
     selections["parallel_analysts"] = parallel_analysts
