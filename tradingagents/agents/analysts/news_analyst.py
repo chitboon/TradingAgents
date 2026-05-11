@@ -1,61 +1,84 @@
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.messages import AIMessage
+from langchain_core.prompts import ChatPromptTemplate
+
 from tradingagents.agents.utils.agent_utils import (
     build_instrument_context,
-    get_global_news,
     get_language_instruction,
-    get_news,
 )
-from tradingagents.dataflows.config import get_config
+from tradingagents.agents.utils.analyst_prefetch import (
+    extract_text,
+    prefetch_news,
+)
 
 
-def create_news_analyst(llm):
+_BASELINE_SYSTEM = (
+    "You are a news researcher covering company-specific events, "
+    "macro / world affairs, and insider activity for trading "
+    "context. The past week of news plus current insider data has "
+    "already been fetched below — do not request more tools.\n\n"
+    "Write a comprehensive report on the current state of the world "
+    "relevant to trading and macroeconomics, with specific, "
+    "actionable insights and supporting evidence. Append a "
+    "Markdown table at the end summarising key points."
+)
+
+_CONCISE_SYSTEM = (
+    "You are a news researcher covering company-specific events, "
+    "macro/world affairs, and insider activity. The past week of "
+    "news plus insider data has already been fetched below — do not "
+    "request more tools.\n\n"
+    "Write a concise report covering only the material events that "
+    "could move the stock or sector. Skip routine coverage. End with "
+    "a 3-row Markdown table: action / evidence / risk."
+)
+
+
+def create_news_analyst(llm, concise: bool = False):
+    """Single-shot News Analyst.
+
+    Company-specific news, global macro news, and insider transactions are
+    prefetched together; the LLM writes the report in one call.
+
+    Args:
+        concise: When True, use the action/evidence/risk-formatted prompt.
+    """
+
     def news_analyst_node(state):
+        ticker = state["company_of_interest"]
         current_date = state["trade_date"]
-        instrument_context = build_instrument_context(state["company_of_interest"])
+        instrument_context = build_instrument_context(ticker)
+        data = prefetch_news(ticker, current_date)
 
-        tools = [
-            get_news,
-            get_global_news,
-        ]
+        base = _CONCISE_SYSTEM if concise else _BASELINE_SYSTEM
+        system_message = base + get_language_instruction()
 
-        system_message = (
-            "You are a news researcher tasked with analyzing recent news and trends over the past week. Please write a comprehensive report of the current state of the world that is relevant for trading and macroeconomics. Use the available tools: get_news(query, start_date, end_date) for company-specific or targeted news searches, and get_global_news(curr_date, look_back_days, limit) for broader macroeconomic news. Provide specific, actionable insights with supporting evidence to help traders make informed decisions."
-            + """ Make sure to append a Markdown table at the end of the report to organize key points in the report, organized and easy to read."""
-            + get_language_instruction()
+        prompt = ChatPromptTemplate.from_messages([
+            (
+                "system",
+                "You are a news researcher on a multi-agent trading team.\n"
+                "{system_message}\n"
+                "Current date: {current_date}. {instrument_context}",
+            ),
+            (
+                "human",
+                "Pre-fetched news data for {ticker}:\n\n{data}\n\n"
+                "Write the news + macro report.",
+            ),
+        ])
+        prompt = prompt.partial(
+            system_message=system_message,
+            current_date=current_date,
+            instrument_context=instrument_context,
+            ticker=ticker,
+            data=data,
         )
 
-        prompt = ChatPromptTemplate.from_messages(
-            [
-                (
-                    "system",
-                    "You are a helpful AI assistant, collaborating with other assistants."
-                    " Use the provided tools to progress towards answering the question."
-                    " If you are unable to fully answer, that's OK; another assistant with different tools"
-                    " will help where you left off. Execute what you can to make progress."
-                    " If you or any other assistant has the FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL** or deliverable,"
-                    " prefix your response with FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL** so the team knows to stop."
-                    " You have access to the following tools: {tool_names}.\n{system_message}"
-                    "For your reference, the current date is {current_date}. {instrument_context}",
-                ),
-                MessagesPlaceholder(variable_name="messages"),
-            ]
-        )
-
-        prompt = prompt.partial(system_message=system_message)
-        prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
-        prompt = prompt.partial(current_date=current_date)
-        prompt = prompt.partial(instrument_context=instrument_context)
-
-        chain = prompt | llm.bind_tools(tools)
-        result = chain.invoke(state["messages"])
-
-        report = ""
-
-        if len(result.tool_calls) == 0:
-            report = result.content
+        result = (prompt | llm).invoke({})
+        report = extract_text(result.content).strip()
+        ai_msg = AIMessage(content=report) if not isinstance(result, AIMessage) else result
 
         return {
-            "messages": [result],
+            "messages": [ai_msg],
             "news_report": report,
         }
 

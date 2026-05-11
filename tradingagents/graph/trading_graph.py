@@ -140,6 +140,14 @@ class TradingAgentsGraph:
             self.deep_thinking_llm,
             self.tool_nodes,
             self.conditional_logic,
+            report_cache_dir=(
+                self.config["data_cache_dir"]
+                if self.config.get("analyst_report_cache_enabled", True)
+                else None
+            ),
+            parallel_analysts=self.config.get("parallel_analysts", True),
+            deep_model_at_depth_1=self.config.get("deep_model_at_depth_1", False),
+            concise_analyst_prompts=self.config.get("concise_analyst_prompts", False),
         )
 
         self.propagator = Propagator()

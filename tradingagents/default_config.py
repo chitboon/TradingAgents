@@ -28,6 +28,32 @@ DEFAULT_CONFIG = {
     # Checkpoint/resume: when True, LangGraph saves state after each node
     # so a crashed run can resume from the last successful step.
     "checkpoint_enabled": False,
+    # When True, finished analyst reports (market/sentiment/news/fundamentals)
+    # are cached on disk per (ticker, trade_date) and reused on subsequent
+    # runs, skipping the analyst's LLM tool loop entirely. Debate/risk/final-
+    # decision artifacts are never cached.
+    "analyst_report_cache_enabled": True,
+    # When True, the four analysts run concurrently in a single swarm node
+    # (each on an isolated message stack) instead of one-after-another.
+    # ~4x wall-clock speedup for the analyst phase. Disable to recover the
+    # legacy per-analyst streaming visibility.
+    "parallel_analysts": True,
+    # When False (default), at debate/risk depth=1 the Research Manager and
+    # Portfolio Manager fall back to ``quick_think_llm`` — at one round
+    # they only summarise a short conversation and the deep model adds
+    # little value. Set True to keep the deep model regardless of depth.
+    "deep_model_at_depth_1": False,
+    # When True, all four analysts use the concise system prompt (action /
+    # evidence / risk 3-row table). ~75% shorter visible report, comparable
+    # signal density. Cuts downstream input cost since every manager call
+    # reads the analyst reports as input. ``scout`` enables this; ``review``
+    # leaves it off so the manager prompts get richer narrative context.
+    "concise_analyst_prompts": False,
+    # Ordered list of provider names to try when the primary LLM fails
+    # mid-run (rate-limit / 5xx / auth). Set to ``None`` to use the
+    # built-in chain in trading_graph.py (mimo → kimi → deepseek when
+    # primary is MiMo, etc.). Set to ``[]`` to disable fallback entirely.
+    "llm_fallback_providers": None,
     # Output language for analyst reports and final decision
     # Internal agent debate stays in English for reasoning quality
     "output_language": "English",
