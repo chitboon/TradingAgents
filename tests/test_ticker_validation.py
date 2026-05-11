@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
-
-import pandas as pd
 import pytest
 
 from tradingagents.dataflows.ticker_validation import (
     TickerNotFoundError,
     normalize_ticker,
-    validate_ticker,
 )
 
 
@@ -57,3 +53,14 @@ def test_error_message_includes_requested_normalised_and_probes():
     assert "akshare" in msg
     assert "yfinance" in msg
     assert "0 rows" in msg
+
+
+# ---------- validate_ticker stub ----------
+
+def test_validate_ticker_stub_raises_not_implemented():
+    """Until Tasks 2-4 land the real probes, the stub explicitly signals
+    'not yet implemented' rather than silently returning."""
+    from tradingagents.dataflows.ticker_validation import validate_ticker
+
+    with pytest.raises(NotImplementedError):
+        validate_ticker("AAPL")
