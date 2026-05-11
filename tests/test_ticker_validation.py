@@ -100,9 +100,80 @@ def test_validate_yfinance_connectionerror_does_not_block():
 def test_validate_ticker_block_preserves_requested_and_normalised_separately():
     """When the requested ticker has a non-canonical suffix, the error
     should carry BOTH the original (`requested`) and the normalised form."""
-    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
+        mk_ak.return_value = pd.DataFrame()
         mk.return_value = _make_yf_ticker(history_rows=0)
         with pytest.raises(TickerNotFoundError) as exc:
             validate_ticker("000001.SHE")
         assert exc.value.requested == "000001.SHE"
         assert exc.value.normalised == "000001.SZ"
+
+
+# ---------- validate_ticker: akshare A-share path (.SH / .SS / .SZ) ----------
+
+def _make_akshare_hist(rows: int):
+    if rows == 0:
+        return pd.DataFrame()
+    return pd.DataFrame(
+        {"日期": ["2026-05-08"] * rows, "收盘": [10.0] * rows},
+    )
+
+
+def test_validate_sh_passes_when_akshare_returns_rows():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=20)
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        assert validate_ticker("601988.SH") == "601988.SH"
+        # Bare 6-digit code passed to akshare:
+        assert mk_ak.call_args.kwargs.get("symbol") == "601988"
+
+
+def test_validate_invalid_sh_blocks_when_both_probes_empty():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=0)
+        mk_yf.return_value = _make_yf_ticker(history_rows=0)
+        with pytest.raises(TickerNotFoundError) as exc:
+            validate_ticker("601986.SH")
+        # Both probes appear in the diagnostic:
+        names = [name for name, _ in exc.value.probes]
+        assert any("akshare" in n for n in names)
+        assert any("yfinance" in n for n in names)
+
+
+def test_validate_sh_passes_when_only_yfinance_returns_rows():
+    """New IPO not yet in akshare history but in yfinance — pass."""
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=0)
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        assert validate_ticker("601988.SH") == "601988.SH"
+
+
+def test_validate_sse_normalises_then_validates_via_akshare():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=20)
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        # User typed .SSE; canonical is .SH and that's what's returned.
+        assert validate_ticker("601988.SSE") == "601988.SH"
+
+
+def test_validate_akshare_connectionerror_falls_back_to_yfinance_only():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.side_effect = ConnectionResetError("akshare flaky")
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        # akshare inconclusive, yfinance has rows → pass.
+        assert validate_ticker("601988.SH") == "601988.SH"
+
+
+def test_validate_sz_uses_akshare():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=20)
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        assert validate_ticker("000001.SZ") == "000001.SZ"
+        assert mk_ak.call_args.kwargs.get("symbol") == "000001"

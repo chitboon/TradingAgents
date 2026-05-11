@@ -14,9 +14,19 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import List, Tuple
 
 import yfinance as yf
+
+# Make `ak` importable at module level so test patches work even when
+# the real call uses a lazy import inside the probe. akshare is
+# optional at runtime — users who only analyse non-CN tickers don't
+# need it installed.
+try:  # pragma: no cover — test-time symbol availability
+    import akshare as ak  # noqa: F401
+except ImportError:
+    ak = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +60,14 @@ _INCONCLUSIVE = _Verdict("inconclusive (probe error)")
 # yfinance probe window. Long enough to span a typical CN/HK
 # trading-holiday cluster; short enough to be cheap.
 _YF_PROBE_PERIOD = "30d"
+
+# akshare daily-history window (in calendar days). Same rationale as
+# the yfinance probe — long enough to clear holiday clusters, short
+# enough to be cheap.
+_AK_PROBE_DAYS = 30
+
+# Exchange suffixes that map to A-share markets covered by akshare.
+_AKSHARE_ASHARE_SUFFIXES = {"SH", "SS", "SZ"}
 
 
 class TickerNotFoundError(ValueError):
@@ -113,6 +131,31 @@ def _probe_yfinance(ticker: str) -> _Verdict:
     return _Verdict(f"{len(df)} rows")
 
 
+def _probe_akshare_ashare(code: str) -> _Verdict:
+    """Probe ``ak.stock_zh_a_hist`` for an A-share daily history.
+
+    ``code`` is the bare 6-digit symbol (no exchange suffix).
+    """
+    if ak is None:
+        return _INCONCLUSIVE
+    end = date.today()
+    start = end - timedelta(days=_AK_PROBE_DAYS)
+    try:
+        df = ak.stock_zh_a_hist(
+            symbol=code,
+            period="daily",
+            start_date=start.strftime("%Y%m%d"),
+            end_date=end.strftime("%Y%m%d"),
+            adjust="",
+        )
+    except Exception as e:
+        logger.warning("akshare A-share probe errored for %s: %s", code, e)
+        return _INCONCLUSIVE
+    if df is None or len(df) == 0:
+        return _EMPTY
+    return _Verdict(f"{len(df)} rows")
+
+
 def validate_ticker(ticker: str) -> str:
     """Validate ``ticker`` exists in at least one data source.
 
@@ -126,16 +169,22 @@ def validate_ticker(ticker: str) -> str:
     normalised = normalize_ticker(ticker)
     probes: List[Tuple[str, _Verdict]] = []
 
-    # Default path — yfinance for everything (US, no-suffix, unknown
-    # suffix). Per-market akshare probes are layered on in subsequent
-    # tasks for .SH/.SS/.SZ/.HK.
+    suffix = normalised.rsplit(".", 1)[1] if "." in normalised else ""
+
+    # Per-market probes are layered first; yfinance always last as the
+    # universal fallback. AND-logic across all probes — a single
+    # non-empty (or inconclusive) verdict is enough to pass.
+    if suffix in _AKSHARE_ASHARE_SUFFIXES:
+        code = normalised.rsplit(".", 1)[0]
+        probes.append(
+            ("akshare A-share daily history", _probe_akshare_ashare(code))
+        )
+
     yf_verdict = _probe_yfinance(normalised)
     probes.append(
         (f"yfinance Ticker.history(period='{_YF_PROBE_PERIOD}')", yf_verdict)
     )
 
-    # Block only when every probe is authoritatively empty. Inconclusive
-    # or non-empty verdicts pass.
     if all(v.is_empty for _, v in probes):
         raise TickerNotFoundError(
             requested=requested,
