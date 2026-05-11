@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 from typing import List, Tuple
 
+import yfinance as yf
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,6 +27,10 @@ _SUFFIX_NORMALISATION = {
     "SHA": "SH",  # Shanghai (Yahoo Finance variant)
     "SHE": "SZ",  # Shenzhen (Reuters style)
 }
+
+# Sentinel verdicts for the probe table.
+_EMPTY = "0 rows"
+_INCONCLUSIVE = "inconclusive (probe error)"
 
 
 class TickerNotFoundError(ValueError):
@@ -75,6 +81,44 @@ def normalize_ticker(ticker: str) -> str:
     return f"{code}.{canonical}"
 
 
+def _probe_yfinance(ticker: str) -> str:
+    """Return ``_EMPTY`` if Yahoo recognises nothing, ``_INCONCLUSIVE``
+    if the probe itself errored, else a descriptive non-empty verdict."""
+    try:
+        df = yf.Ticker(ticker).history(period="30d")
+    except Exception as e:  # network, parse, anything
+        logger.warning("yfinance probe errored for %s: %s", ticker, e)
+        return _INCONCLUSIVE
+    if df is None or len(df) == 0:
+        return _EMPTY
+    return f"{len(df)} rows"
+
+
 def validate_ticker(ticker: str) -> str:
-    """Stub — implemented in Task 2+."""
-    raise NotImplementedError("validate_ticker implemented in subsequent tasks")
+    """Validate ``ticker`` exists in at least one data source.
+
+    Returns the normalised ticker on success. Raises ``TickerNotFoundError``
+    when *all* relevant probes report an authoritative empty result.
+    Probe errors (network, schema drift) are treated as inconclusive
+    and never block — the analysts will degrade gracefully if data
+    later turns out to be missing.
+    """
+    requested = ticker
+    normalised = normalize_ticker(ticker)
+    probes: List[Tuple[str, str]] = []
+
+    # Default path — yfinance for everything (US, no-suffix, unknown
+    # suffix). Per-market akshare probes are layered on in subsequent
+    # tasks for .SH/.SS/.SZ/.HK.
+    yf_verdict = _probe_yfinance(normalised)
+    probes.append(("yfinance Ticker.history(period='30d')", yf_verdict))
+
+    # Block only when every probe is _EMPTY. Inconclusive or non-empty
+    # verdicts pass.
+    if all(v == _EMPTY for _, v in probes):
+        raise TickerNotFoundError(
+            requested=requested,
+            normalised=normalised,
+            probes=probes,
+        )
+    return normalised

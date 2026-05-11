@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import pandas as pd
 import pytest
+from unittest.mock import MagicMock, patch
 
 from tradingagents.dataflows.ticker_validation import (
     TickerNotFoundError,
     normalize_ticker,
+    validate_ticker,
 )
 
 
@@ -55,12 +58,39 @@ def test_error_message_includes_requested_normalised_and_probes():
     assert "0 rows" in msg
 
 
-# ---------- validate_ticker stub ----------
+# ---------- validate_ticker: yfinance path (default) ----------
 
-def test_validate_ticker_stub_raises_not_implemented():
-    """Until Tasks 2-4 land the real probes, the stub explicitly signals
-    'not yet implemented' rather than silently returning."""
-    from tradingagents.dataflows.ticker_validation import validate_ticker
+def _make_yf_ticker(history_rows: int):
+    """Build a MagicMock matching yfinance.Ticker(...).history(...) shape."""
+    mock_ticker = MagicMock()
+    if history_rows == 0:
+        mock_ticker.history.return_value = pd.DataFrame()
+    else:
+        mock_ticker.history.return_value = pd.DataFrame(
+            {"Close": [100.0] * history_rows},
+        )
+    return mock_ticker
 
-    with pytest.raises(NotImplementedError):
-        validate_ticker("AAPL")
+
+def test_validate_us_ticker_passes_when_yfinance_returns_rows():
+    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
+        mk.return_value = _make_yf_ticker(history_rows=5)
+        assert validate_ticker("AAPL") == "AAPL"
+
+
+def test_validate_us_ticker_blocks_when_yfinance_returns_empty():
+    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
+        mk.return_value = _make_yf_ticker(history_rows=0)
+        with pytest.raises(TickerNotFoundError) as exc:
+            validate_ticker("BOGUS")
+        assert exc.value.requested == "BOGUS"
+
+
+def test_validate_yfinance_connectionerror_does_not_block():
+    """Inconclusive ≠ block. Network errors give the benefit of the doubt."""
+    mock_ticker = MagicMock()
+    mock_ticker.history.side_effect = ConnectionError("transient")
+    with patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk:
+        mk.return_value = mock_ticker
+        # Should NOT raise — probe was inconclusive, allow through.
+        assert validate_ticker("AAPL") == "AAPL"
