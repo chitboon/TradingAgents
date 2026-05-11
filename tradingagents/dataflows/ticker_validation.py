@@ -124,7 +124,11 @@ def _probe_yfinance(ticker: str) -> _Verdict:
     try:
         df = yf.Ticker(ticker).history(period=_YF_PROBE_PERIOD)
     except Exception as e:  # network, parse, anything
-        logger.warning("yfinance probe errored for %s: %s", ticker, e)
+        # DEBUG, not WARNING: the inconclusive verdict already surfaces
+        # in TickerNotFoundError._format() when validation actually
+        # blocks. A loud warning here misleads users into thinking the
+        # run failed when another probe carried validation.
+        logger.debug("yfinance probe errored for %s: %s", ticker, e)
         return _INCONCLUSIVE
     if df is None or len(df) == 0:
         return _EMPTY
@@ -149,7 +153,7 @@ def _probe_akshare_ashare(code: str) -> _Verdict:
             adjust="",
         )
     except Exception as e:
-        logger.warning("akshare A-share probe errored for %s: %s", code, e)
+        logger.debug("akshare A-share probe errored for %s: %s", code, e)
         return _INCONCLUSIVE
     if df is None or len(df) == 0:
         return _EMPTY
@@ -174,7 +178,7 @@ def _probe_akshare_hk(code: str) -> _Verdict:
             adjust="",
         )
     except Exception as e:
-        logger.warning("akshare HK probe errored for %s: %s", code, e)
+        logger.debug("akshare HK probe errored for %s: %s", code, e)
         return _INCONCLUSIVE
     if df is None or len(df) == 0:
         return _EMPTY
