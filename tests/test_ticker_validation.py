@@ -187,3 +187,23 @@ def test_validate_ss_uses_akshare():
         mk_yf.return_value = _make_yf_ticker(history_rows=20)
         assert validate_ticker("601988.SS") == "601988.SS"
         assert mk_ak.call_args.kwargs.get("symbol") == "601988"
+
+
+# ---------- validate_ticker: akshare HK path ----------
+
+def test_validate_hk_passes_and_zero_pads_to_5_digits():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_hk_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=20)
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        assert validate_ticker("700.HK") == "700.HK"
+        assert mk_ak.call_args.kwargs.get("symbol") == "00700"
+
+
+def test_validate_invalid_hk_blocks_when_both_probes_empty():
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_hk_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=0)
+        mk_yf.return_value = _make_yf_ticker(history_rows=0)
+        with pytest.raises(TickerNotFoundError):
+            validate_ticker("99999.HK")

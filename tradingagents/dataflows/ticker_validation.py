@@ -156,6 +156,31 @@ def _probe_akshare_ashare(code: str) -> _Verdict:
     return _Verdict(f"{len(df)} rows")
 
 
+def _probe_akshare_hk(code: str) -> _Verdict:
+    """Probe ``ak.stock_hk_hist`` for an HK daily history.
+
+    ``code`` should already be 5-digit zero-padded (HK akshare convention).
+    """
+    if ak is None:
+        return _INCONCLUSIVE
+    end = date.today()
+    start = end - timedelta(days=_AK_PROBE_DAYS)
+    try:
+        df = ak.stock_hk_hist(
+            symbol=code,
+            period="daily",
+            start_date=start.strftime("%Y%m%d"),
+            end_date=end.strftime("%Y%m%d"),
+            adjust="",
+        )
+    except Exception as e:
+        logger.warning("akshare HK probe errored for %s: %s", code, e)
+        return _INCONCLUSIVE
+    if df is None or len(df) == 0:
+        return _EMPTY
+    return _Verdict(f"{len(df)} rows")
+
+
 def validate_ticker(ticker: str) -> str:
     """Validate ``ticker`` exists in at least one data source.
 
@@ -178,6 +203,11 @@ def validate_ticker(ticker: str) -> str:
         code = normalised.rsplit(".", 1)[0]
         probes.append(
             ("akshare A-share daily history", _probe_akshare_ashare(code))
+        )
+    elif suffix == "HK":
+        code = normalised.rsplit(".", 1)[0].zfill(5)
+        probes.append(
+            ("akshare HK daily history", _probe_akshare_hk(code))
         )
 
     yf_verdict = _probe_yfinance(normalised)
