@@ -926,14 +926,43 @@ def format_tool_args(args, max_length=80) -> str:
         return result[:max_length - 3] + "..."
     return result
 
-def run_analysis(checkpoint: bool = False):
-    # First get all user selections
-    selections = get_user_selections()
+def run_analysis(
+    checkpoint: bool = False,
+    analyst_cache: bool = True,
+    parallel_analysts: bool = True,
+    selections: Optional[dict] = None,
+    headless: bool = False,
+    save_dir: Optional[Path] = None,
+):
+    """Run a full analysis pipeline.
 
-    # Create config with selected research depth
+    Args:
+        selections: When None, prompts the user interactively. When set,
+            skips the questionnaire and uses these selections directly —
+            this is what the headless ``scout`` / ``review`` subcommands
+            pass in.
+        headless: When True, skip the post-run "Save?" / "Display?"
+            prompts; auto-save the report to ``save_dir`` (or a default
+            ``./reports/<TICKER>_<TIMESTAMP>`` path) and exit.
+        save_dir: Where to save the report when ``headless=True``. Ignored
+            in interactive mode.
+    """
+    if selections is None:
+        selections = get_user_selections()
+
+    selections["analyst_report_cache_enabled"] = analyst_cache
+    selections["parallel_analysts"] = parallel_analysts
+
+    # Create config with selected research depth. The headless ``scout`` /
+    # ``review`` paths pass per-phase depth directly; the interactive
+    # questionnaire only exposes a single ``research_depth`` slider.
     config = DEFAULT_CONFIG.copy()
-    config["max_debate_rounds"] = selections["research_depth"]
-    config["max_risk_discuss_rounds"] = selections["research_depth"]
+    config["max_debate_rounds"] = selections.get(
+        "max_debate_rounds", selections["research_depth"]
+    )
+    config["max_risk_discuss_rounds"] = selections.get(
+        "max_risk_discuss_rounds", selections["research_depth"]
+    )
     config["quick_think_llm"] = selections["shallow_thinker"]
     config["deep_think_llm"] = selections["deep_thinker"]
     config["backend_url"] = selections["backend_url"]
@@ -944,6 +973,13 @@ def run_analysis(checkpoint: bool = False):
     config["anthropic_effort"] = selections.get("anthropic_effort")
     config["output_language"] = selections.get("output_language", "English")
     config["checkpoint_enabled"] = checkpoint
+    config["analyst_report_cache_enabled"] = selections.get(
+        "analyst_report_cache_enabled", True
+    )
+    config["parallel_analysts"] = selections.get("parallel_analysts", True)
+    config["concise_analyst_prompts"] = selections.get(
+        "concise_analyst_prompts", False
+    )
 
     # Create stats callback handler for tracking LLM/tool calls
     stats_handler = StatsCallbackHandler()
@@ -1171,10 +1207,21 @@ def run_analysis(checkpoint: bool = False):
 
         update_display(layout, stats_handler=stats_handler, start_time=start_time)
 
-    # Post-analysis prompts (outside Live context for clean interaction)
+    # Post-analysis: prompts in interactive mode, auto-save in headless mode.
     console.print("\n[bold cyan]Analysis Complete![/bold cyan]\n")
 
-    # Prompt to save report
+    if headless:
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        target = save_dir or (Path.cwd() / "reports" / f"{selections['ticker']}_{timestamp}")
+        try:
+            report_file = save_report_to_disk(final_state, selections["ticker"], target)
+            console.print(f"[green]✓ Report saved to:[/green] {target.resolve()}")
+            console.print(f"  [dim]Complete report:[/dim] {report_file.name}")
+        except Exception as e:
+            console.print(f"[red]Error saving report: {e}[/red]")
+        return
+
+    # Interactive: prompt to save report
     save_choice = typer.prompt("Save report?", default="Y").strip().upper()
     if save_choice in ("Y", "YES", ""):
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1191,7 +1238,7 @@ def run_analysis(checkpoint: bool = False):
         except Exception as e:
             console.print(f"[red]Error saving report: {e}[/red]")
 
-    # Prompt to display full report
+    # Interactive: prompt to display full report
     display_choice = typer.prompt("\nDisplay full report on screen?", default="Y").strip().upper()
     if display_choice in ("Y", "YES", ""):
         display_complete_report(final_state)
@@ -1209,12 +1256,139 @@ def analyze(
         "--clear-checkpoints",
         help="Delete all saved checkpoints before running (force fresh start).",
     ),
+    no_analyst_cache: bool = typer.Option(
+        False,
+        "--no-analyst-cache",
+        help="Bypass the on-disk analyst report cache and force every analyst to run from scratch.",
+    ),
+    clear_analyst_cache: bool = typer.Option(
+        False,
+        "--clear-analyst-cache",
+        help="Delete cached analyst reports before running.",
+    ),
+    no_parallel_analysts: bool = typer.Option(
+        False,
+        "--no-parallel-analysts",
+        help="Run the analysts sequentially (legacy mode). Slower, but emits each analyst's intermediate messages live.",
+    ),
 ):
     if clear_checkpoints:
         from tradingagents.graph.checkpointer import clear_all_checkpoints
         n = clear_all_checkpoints(DEFAULT_CONFIG["data_cache_dir"])
         console.print(f"[yellow]Cleared {n} checkpoint(s).[/yellow]")
-    run_analysis(checkpoint=checkpoint)
+    if clear_analyst_cache:
+        from tradingagents.dataflows.report_cache import clear_analyst_cache as _clear
+        n = _clear(DEFAULT_CONFIG["data_cache_dir"])
+        console.print(f"[yellow]Cleared {n} cached analyst report(s).[/yellow]")
+    run_analysis(
+        checkpoint=checkpoint,
+        analyst_cache=not no_analyst_cache,
+        parallel_analysts=not no_parallel_analysts,
+    )
+
+
+def _build_headless_selections(
+    ticker: str,
+    analysis_date: Optional[str],
+    output_language: str,
+    debate_rounds: int,
+    risk_rounds: int,
+    deep_model_at_depth_1: bool,
+    concise_analyst_prompts: bool = False,
+) -> dict:
+    """Pre-build the selections dict that ``run_analysis`` would otherwise
+    collect interactively. Defaults bake in MiMo as the primary provider
+    with quick=mimo-v2.5 and deep=mimo-v2.5-pro; the LLM client layer
+    chains Kimi and DeepSeek as fallbacks when their keys are present.
+    """
+    if not ticker:
+        console.print("[red]Error: ticker is required.[/red]")
+        raise typer.Exit(code=1)
+    ticker = ticker.upper().strip()
+
+    if analysis_date is None:
+        analysis_date = datetime.datetime.now().strftime("%Y-%m-%d")
+    else:
+        try:
+            d = datetime.datetime.strptime(analysis_date, "%Y-%m-%d")
+            if d.date() > datetime.datetime.now().date():
+                console.print("[red]Error: analysis date cannot be in the future.[/red]")
+                raise typer.Exit(code=1)
+        except ValueError:
+            console.print("[red]Error: --date must be YYYY-MM-DD.[/red]")
+            raise typer.Exit(code=1)
+
+    return {
+        "ticker": ticker,
+        "analysis_date": analysis_date,
+        "analysts": [
+            AnalystType.MARKET,
+            AnalystType.SOCIAL,
+            AnalystType.NEWS,
+            AnalystType.FUNDAMENTALS,
+        ],
+        "research_depth": max(debate_rounds, risk_rounds),  # legacy fallback
+        "max_debate_rounds": debate_rounds,
+        "max_risk_discuss_rounds": risk_rounds,
+        "llm_provider": "mimo",
+        "backend_url": None,  # provider-default endpoint
+        "shallow_thinker": "mimo-v2.5",
+        "deep_thinker": "mimo-v2.5-pro",
+        "google_thinking_level": None,
+        "openai_reasoning_effort": None,
+        "anthropic_effort": None,
+        "output_language": output_language,
+        "deep_model_at_depth_1": deep_model_at_depth_1,
+        "concise_analyst_prompts": concise_analyst_prompts,
+    }
+
+
+@app.command()
+def scout(
+    ticker: str = typer.Argument(..., help="Ticker symbol, including exchange suffix (e.g. AAPL, 0700.HK, 600519.SS)."),
+    date: Optional[str] = typer.Option(None, "--date", help="Analysis date YYYY-MM-DD (default: today)."),
+    language: str = typer.Option("English", "--language", help="Output language for reports."),
+):
+    """Quick screening run. Depth=1 across all phases, MiMo for both quick and
+    deep think (deep is auto-demoted at depth=1 anyway). ~5–7 LLM calls.
+    Auto-saves the report; no prompts.
+    """
+    selections = _build_headless_selections(
+        ticker=ticker,
+        analysis_date=date,
+        output_language=language,
+        debate_rounds=1,
+        risk_rounds=1,
+        deep_model_at_depth_1=False,
+        # Scout opts into the concise prompt: 75% shorter analyst reports
+        # cut downstream input cost across the manager phase, and the
+        # action / evidence / risk format suits screening.
+        concise_analyst_prompts=True,
+    )
+    run_analysis(selections=selections, headless=True)
+
+
+@app.command()
+def review(
+    ticker: str = typer.Argument(..., help="Ticker symbol, including exchange suffix (e.g. AAPL, 0700.HK, 600519.SS)."),
+    date: Optional[str] = typer.Option(None, "--date", help="Analysis date YYYY-MM-DD (default: today)."),
+    language: str = typer.Option("English", "--language", help="Output language for reports."),
+    debate_rounds: int = typer.Option(3, "--debate-rounds", help="Bull/Bear debate depth."),
+    risk_rounds: int = typer.Option(2, "--risk-rounds", help="Aggressive/Conservative/Neutral debate depth."),
+):
+    """Pre-trade conviction run. Multi-round debate + risk discussion, deep
+    model on managers (mimo-v2.5-pro). ~12–18 LLM calls. Auto-saves the
+    report; no prompts.
+    """
+    selections = _build_headless_selections(
+        ticker=ticker,
+        analysis_date=date,
+        output_language=language,
+        debate_rounds=debate_rounds,
+        risk_rounds=risk_rounds,
+        deep_model_at_depth_1=True,  # not relevant when depth>=2, harmless to set
+    )
+    run_analysis(selections=selections, headless=True)
 
 
 if __name__ == "__main__":

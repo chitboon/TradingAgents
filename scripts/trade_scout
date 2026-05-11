@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# trade_scout — quick screening run for a single ticker.
+#
+# Usage:
+#   trade_scout TICKER [--date YYYY-MM-DD] [--language LANG]
+#
+# Wires through to `python -m cli.main scout`. Defaults: today's date,
+# English output, MiMo as primary provider with Kimi/DeepSeek fallback
+# (per available API keys in .env). Auto-saves report under ./reports/.
+#
+# Env vars consumed (via .env, loaded automatically by the CLI):
+#   MIMO_API_KEY        required for the primary provider
+#   KIMI_API_KEY        optional, enables fallback chain
+#   DEEPSEEK_API_KEY    optional, last-resort fallback (PAYG billing)
+
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: $(basename "$0") TICKER [--date YYYY-MM-DD] [--language LANG]" >&2
+    exit 2
+fi
+
+# Resolve to repo root regardless of where the user invoked the script
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+cd "${REPO_ROOT}"
+exec python -m cli.main scout "$@"

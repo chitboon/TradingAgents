@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# trade_review — pre-trade conviction run for a single ticker.
+#
+# Usage:
+#   trade_review TICKER [--date YYYY-MM-DD] [--language LANG]
+#                       [--debate-rounds N] [--risk-rounds N]
+#
+# Wires through to `python -m cli.main review`. Defaults:
+#   debate-rounds = 3 (multi-round Bull/Bear)
+#   risk-rounds   = 2 (multi-round Aggressive/Conservative/Neutral)
+#   provider      = MiMo, deep model = mimo-v2.5-pro, fallback chain via .env
+# Auto-saves report under ./reports/.
+#
+# Env vars consumed (via .env, loaded automatically by the CLI):
+#   MIMO_API_KEY        required for the primary provider
+#   KIMI_API_KEY        optional, enables fallback chain
+#   DEEPSEEK_API_KEY    optional, last-resort fallback (PAYG billing)
+
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: $(basename "$0") TICKER [--date YYYY-MM-DD] [--language LANG] [--debate-rounds N] [--risk-rounds N]" >&2
+    exit 2
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+cd "${REPO_ROOT}"
+exec python -m cli.main review "$@"
