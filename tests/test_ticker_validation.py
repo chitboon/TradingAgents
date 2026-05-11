@@ -177,3 +177,13 @@ def test_validate_sz_uses_akshare():
         mk_yf.return_value = _make_yf_ticker(history_rows=20)
         assert validate_ticker("000001.SZ") == "000001.SZ"
         assert mk_ak.call_args.kwargs.get("symbol") == "000001"
+
+
+def test_validate_ss_uses_akshare():
+    """.SS is the alternate spelling of .SH (Shanghai). Same dispatch."""
+    with patch("tradingagents.dataflows.ticker_validation.ak.stock_zh_a_hist") as mk_ak, \
+         patch("tradingagents.dataflows.ticker_validation.yf.Ticker") as mk_yf:
+        mk_ak.return_value = _make_akshare_hist(rows=20)
+        mk_yf.return_value = _make_yf_ticker(history_rows=20)
+        assert validate_ticker("601988.SS") == "601988.SS"
+        assert mk_ak.call_args.kwargs.get("symbol") == "601988"

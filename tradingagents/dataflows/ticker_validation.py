@@ -24,7 +24,7 @@ import yfinance as yf
 # optional at runtime — users who only analyse non-CN tickers don't
 # need it installed.
 try:  # pragma: no cover — test-time symbol availability
-    import akshare as ak  # noqa: F401
+    import akshare as ak  # module-level so tests can patch ak.stock_zh_a_hist
 except ImportError:
     ak = None  # type: ignore[assignment]
 
