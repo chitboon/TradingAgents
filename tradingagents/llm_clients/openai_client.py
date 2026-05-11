@@ -8,6 +8,26 @@ from .base_client import BaseLLMClient, normalize_content
 from .validators import validate_model
 
 
+# Thinking-mode models that reject ``tool_choice`` (the mechanism langchain's
+# function_calling structured output relies on). Server-side these models
+# reserve their tool slots for the reasoning trace, so any forced tool pick is
+# refused. The list is kept narrow on purpose — only models we've actively
+# seen fail are listed, so a non-thinking sibling on the same provider keeps
+# its structured-output capability. Edit when you add a new thinking model.
+_THINKING_MODELS_NO_TOOL_CHOICE = frozenset({
+    # DeepSeek
+    "deepseek-reasoner",   # V3.2 thinking
+    "deepseek-v4-pro",     # V4 flagship — server returns "does not support this tool_choice"
+    # Kimi
+    "kimi-k2-thinking",    # purpose-built reasoning — "tool_choice 'specified' is incompatible with thinking enabled"
+    # MiMo — accepts tool_choice but emits literal 'None' strings into Optional[float]
+    # fields under thinking mode, which Pydantic rejects. Same end effect: structured
+    # output is unreliable, so we treat it as unsupported.
+    "mimo-v2.5-pro",
+    "mimo-v2-pro",
+})
+
+
 class NormalizedChatOpenAI(ChatOpenAI):
     """ChatOpenAI with normalized content output.
 
@@ -27,6 +47,16 @@ class NormalizedChatOpenAI(ChatOpenAI):
         return normalize_content(super().invoke(input, config, **kwargs))
 
     def with_structured_output(self, schema, *, method=None, **kwargs):
+        if self.model_name in _THINKING_MODELS_NO_TOOL_CHOICE:
+            # Thinking models can't be forced into a tool call. Surface as
+            # NotImplementedError so the agent helpers fall back to free
+            # text and ``LLMWithFallbacks.with_structured_output`` filters
+            # this provider out of the structured chain.
+            raise NotImplementedError(
+                f"{self.model_name} is a thinking model and does not support "
+                f"tool_choice; structured output is unavailable. Agent factories "
+                f"fall back to free-text generation automatically."
+            )
         if method is None:
             method = "function_calling"
         return super().with_structured_output(schema, method=method, **kwargs)
@@ -52,18 +82,16 @@ def _input_to_messages(input_: Any) -> list:
 class DeepSeekChatOpenAI(NormalizedChatOpenAI):
     """DeepSeek-specific overrides on top of the OpenAI-compatible client.
 
-    Two quirks that don't apply to other OpenAI-compatible providers:
+    Handles the **thinking-mode round-trip**: when DeepSeek's thinking models
+    return a response with ``reasoning_content``, that field must be echoed
+    back as part of the assistant message on the next turn or the API
+    fails with HTTP 400. ``_create_chat_result`` captures the field on
+    receive and ``_get_request_payload`` re-attaches it on send.
 
-    1. **Thinking-mode round-trip.** When DeepSeek's thinking models return
-       a response with ``reasoning_content``, that field must be echoed
-       back as part of the assistant message on the next turn or the API
-       fails with HTTP 400. ``_create_chat_result`` captures the field on
-       receive and ``_get_request_payload`` re-attaches it on send.
-
-    2. **deepseek-reasoner has no tool_choice.** Structured output via
-       function-calling is unavailable, so we raise NotImplementedError
-       and let the agent factories fall back to free-text generation
-       (see ``tradingagents/agents/utils/structured.py``).
+    The structured-output incompatibility for thinking models is handled
+    one level up in :class:`NormalizedChatOpenAI` against
+    :data:`_THINKING_MODELS_NO_TOOL_CHOICE`, so it covers DeepSeek, Kimi,
+    and MiMo uniformly.
     """
 
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
@@ -94,15 +122,6 @@ class DeepSeekChatOpenAI(NormalizedChatOpenAI):
                 generation.message.additional_kwargs["reasoning_content"] = reasoning
         return chat_result
 
-    def with_structured_output(self, schema, *, method=None, **kwargs):
-        if self.model_name == "deepseek-reasoner":
-            raise NotImplementedError(
-                "deepseek-reasoner does not support tool_choice; structured "
-                "output is unavailable. Agent factories fall back to "
-                "free-text generation automatically."
-            )
-        return super().with_structured_output(schema, method=method, **kwargs)
-
 # Kwargs forwarded from user config to ChatOpenAI
 _PASSTHROUGH_KWARGS = (
     "timeout", "max_retries", "reasoning_effort",
@@ -117,6 +136,11 @@ _PROVIDER_CONFIG = {
     "glm": ("https://api.z.ai/api/paas/v4/", "ZHIPU_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
     "ollama": ("http://localhost:11434/v1", None),
+    # Xiaomi MiMo via the China Token Plan endpoint. Keys carry the ``tp-`` prefix.
+    "mimo": ("https://token-plan-cn.xiaomimimo.com/v1", "MIMO_API_KEY"),
+    # Moonshot Kimi via the China endpoint (international mirror requires a
+    # different key namespace; CN endpoint accepts the standard ``sk-...`` keys).
+    "kimi": ("https://api.moonshot.cn/v1", "KIMI_API_KEY"),
 }
 
 

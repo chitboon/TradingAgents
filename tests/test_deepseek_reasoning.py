@@ -136,7 +136,7 @@ class TestDeepSeekReasonerStructuredOutput:
             client.with_structured_output(_Sample)
 
     def test_with_structured_output_works_for_v4(self):
-        """V4 models (non-reasoner) accept tool_choice; structured output works."""
+        """V4 Flash (non-thinking) accepts tool_choice; structured output works."""
         client = DeepSeekChatOpenAI(
             model="deepseek-v4-flash",
             api_key="placeholder",
@@ -151,6 +151,21 @@ class TestDeepSeekReasonerStructuredOutput:
         # require a real key; we only assert binding succeeds.)
         wrapped = client.with_structured_output(_Sample)
         assert wrapped is not None
+
+    def test_with_structured_output_raises_for_v4_pro(self):
+        """V4 Pro is a thinking model — guarded the same way as deepseek-reasoner."""
+        client = DeepSeekChatOpenAI(
+            model="deepseek-v4-pro",
+            api_key="placeholder",
+            base_url="https://api.deepseek.com",
+        )
+        from pydantic import BaseModel
+
+        class _Sample(BaseModel):
+            answer: str
+
+        with pytest.raises(NotImplementedError):
+            client.with_structured_output(_Sample)
 
 
 # ---------------------------------------------------------------------------
@@ -167,3 +182,52 @@ class TestBaseClassIsolation:
             NormalizedChatOpenAI._get_request_payload
             is NormalizedChatOpenAI.__bases__[0]._get_request_payload
         )
+
+
+# ---------------------------------------------------------------------------
+# Thinking-mode guard applies across providers via NormalizedChatOpenAI
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_name", [
+    "kimi-k2-thinking",
+    "mimo-v2.5-pro",
+    "mimo-v2-pro",
+])
+def test_thinking_models_blocked_from_structured_output(model_name):
+    """Kimi/MiMo thinking models share DeepSeek's tool_choice limitation."""
+    client = NormalizedChatOpenAI(
+        model=model_name,
+        api_key="placeholder",
+        base_url="https://example.invalid",
+    )
+    from pydantic import BaseModel
+
+    class _Sample(BaseModel):
+        answer: str
+
+    with pytest.raises(NotImplementedError):
+        client.with_structured_output(_Sample)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_name", [
+    "mimo-v2.5",         # MiMo non-thinking
+    "kimi-k2.5",         # Kimi non-thinking
+    "deepseek-v4-flash", # DeepSeek non-thinking
+])
+def test_non_thinking_models_keep_structured_output(model_name):
+    """The guard must be narrow — non-thinking siblings keep their wrap."""
+    client = NormalizedChatOpenAI(
+        model=model_name,
+        api_key="placeholder",
+        base_url="https://example.invalid",
+    )
+    from pydantic import BaseModel
+
+    class _Sample(BaseModel):
+        answer: str
+
+    # Should not raise; returns a Runnable.
+    assert client.with_structured_output(_Sample) is not None

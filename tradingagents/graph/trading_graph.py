@@ -14,6 +14,29 @@ logger = logging.getLogger(__name__)
 from langgraph.prebuilt import ToolNode
 
 from tradingagents.llm_clients import create_llm_client
+from tradingagents.llm_clients.fallback import LLMWithFallbacks
+
+
+# Default model per provider per role. Used when building the fallback
+# chain — each fallback provider needs its own model name. Edit here if
+# you want to tweak which model is used as a fallback for a given role.
+_DEFAULT_MODELS_BY_PROVIDER: Dict[str, Dict[str, str]] = {
+    "mimo":     {"quick": "mimo-v2.5",         "deep": "mimo-v2.5-pro"},
+    "kimi":     {"quick": "kimi-k2.5",         "deep": "kimi-k2-thinking"},
+    "deepseek": {"quick": "deepseek-v4-flash", "deep": "deepseek-v4-pro"},
+}
+
+# Default fallback chain when ``llm_fallback_providers`` is not set in config.
+# Order: cheaper PAYG before more expensive PAYG. With MiMo as the flat-cost
+# primary, DeepSeek V4 Flash (~$0.28/$0.84 per M) catches first; Kimi K2.5
+# (~$0.44/$2.00 per M) is the last resort. Same logic when the primary is
+# Kimi or DeepSeek — fall to the other PAYG before the flat-cost MiMo,
+# since MiMo is the most likely path to be already saturated in that case.
+_DEFAULT_FALLBACK_CHAINS: Dict[str, List[str]] = {
+    "mimo":     ["deepseek", "kimi"],
+    "kimi":     ["deepseek", "mimo"],
+    "deepseek": ["mimo", "kimi"],
+}
 
 from tradingagents.agents import *
 from tradingagents.default_config import DEFAULT_CONFIG
@@ -83,21 +106,20 @@ class TradingAgentsGraph:
         if self.callbacks:
             llm_kwargs["callbacks"] = self.callbacks
 
-        deep_client = create_llm_client(
-            provider=self.config["llm_provider"],
-            model=self.config["deep_think_llm"],
-            base_url=self.config.get("backend_url"),
-            **llm_kwargs,
+        self.deep_thinking_llm = self._build_llm_with_fallbacks(
+            role="deep",
+            primary_provider=self.config["llm_provider"],
+            primary_model=self.config["deep_think_llm"],
+            primary_base_url=self.config.get("backend_url"),
+            llm_kwargs=llm_kwargs,
         )
-        quick_client = create_llm_client(
-            provider=self.config["llm_provider"],
-            model=self.config["quick_think_llm"],
-            base_url=self.config.get("backend_url"),
-            **llm_kwargs,
+        self.quick_thinking_llm = self._build_llm_with_fallbacks(
+            role="quick",
+            primary_provider=self.config["llm_provider"],
+            primary_model=self.config["quick_think_llm"],
+            primary_base_url=self.config.get("backend_url"),
+            llm_kwargs=llm_kwargs,
         )
-
-        self.deep_thinking_llm = deep_client.get_llm()
-        self.quick_thinking_llm = quick_client.get_llm()
         
         self.memory_log = TradingMemoryLog(self.config)
 
@@ -129,6 +151,83 @@ class TradingAgentsGraph:
         self.workflow = self.graph_setup.setup_graph(selected_analysts)
         self.graph = self.workflow.compile()
         self._checkpointer_ctx = None
+
+    def _build_llm_with_fallbacks(
+        self,
+        role: str,
+        primary_provider: str,
+        primary_model: str,
+        primary_base_url: Optional[str],
+        llm_kwargs: Dict[str, Any],
+    ):
+        """Build the LLM for ``role`` (``"quick"`` or ``"deep"``) with fallback.
+
+        The primary provider is whatever the user picked. When that fails
+        (rate-limit / 5xx / auth error mid-run), the wrapper falls through
+        to the next provider in the chain — by default MiMo → Kimi →
+        DeepSeek so any single-provider outage does not abort an analysis.
+
+        Fallback providers are skipped when their API key env var is not
+        set, so the chain shrinks gracefully on a workstation that only
+        has credentials for one provider.
+        """
+        primary_provider = primary_provider.lower()
+
+        primary_llm = create_llm_client(
+            provider=primary_provider,
+            model=primary_model,
+            base_url=primary_base_url,
+            **llm_kwargs,
+        ).get_llm()
+
+        configured_chain = self.config.get("llm_fallback_providers")
+        if configured_chain is None:
+            chain = _DEFAULT_FALLBACK_CHAINS.get(primary_provider, [])
+        else:
+            chain = list(configured_chain)
+        # Don't fall back to ourselves.
+        chain = [p for p in chain if p.lower() != primary_provider]
+
+        fallback_llms = []
+        for fb_provider in chain:
+            fb_provider = fb_provider.lower()
+
+            # Skip fallback when its API key is missing — saves a confusing
+            # auth failure when we eventually try to use it.
+            from tradingagents.llm_clients.openai_client import _PROVIDER_CONFIG
+            api_key_env = (_PROVIDER_CONFIG.get(fb_provider) or (None, None))[1]
+            if api_key_env and not os.environ.get(api_key_env):
+                logger.info(
+                    "Fallback provider %s skipped: env var %s is not set",
+                    fb_provider, api_key_env,
+                )
+                continue
+
+            fb_model = _DEFAULT_MODELS_BY_PROVIDER.get(fb_provider, {}).get(role)
+            if fb_model is None:
+                logger.info(
+                    "Fallback provider %s skipped: no default %s model registered",
+                    fb_provider, role,
+                )
+                continue
+
+            try:
+                fb_llm = create_llm_client(
+                    provider=fb_provider,
+                    model=fb_model,
+                    base_url=None,  # use the provider's default endpoint
+                    **llm_kwargs,
+                ).get_llm()
+                fallback_llms.append(fb_llm)
+            except Exception as e:
+                logger.warning(
+                    "Fallback provider %s skipped (%s): %s",
+                    fb_provider, type(e).__name__, e,
+                )
+
+        if not fallback_llms:
+            return primary_llm
+        return LLMWithFallbacks(primary_llm, fallback_llms)
 
     def _get_provider_kwargs(self) -> Dict[str, Any]:
         """Get provider-specific kwargs for LLM client creation."""

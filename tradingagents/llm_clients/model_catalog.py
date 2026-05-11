@@ -101,6 +101,34 @@ MODEL_OPTIONS: ProviderModeOptions = {
             ("Custom model ID", "custom"),
         ],
     },
+    # Xiaomi MiMo — Token Plan billing, OpenAI-compatible.
+    "mimo": {
+        "quick": [
+            ("MiMo V2.5 - flagship reasoning, fast", "mimo-v2.5"),
+            ("MiMo V2-Flash - speed-optimized", "mimo-v2-flash"),
+            ("Custom model ID", "custom"),
+        ],
+        "deep": [
+            ("MiMo V2.5-Pro - flagship, reasoning + agent", "mimo-v2.5-pro"),
+            ("MiMo V2-Pro - 1T agent flagship", "mimo-v2-pro"),
+            ("MiMo V2.5 - reasoning, fast", "mimo-v2.5"),
+            ("Custom model ID", "custom"),
+        ],
+    },
+    # Moonshot Kimi — separate API token billing on top of membership.
+    "kimi": {
+        "quick": [
+            ("Kimi K2.5 - 256K context, multimodal", "kimi-k2.5"),
+            ("Kimi K2-Turbo - 256K context, 60-100 tok/s", "kimi-k2-turbo-preview"),
+            ("Custom model ID", "custom"),
+        ],
+        "deep": [
+            ("Kimi K2-Thinking - purpose-built multi-step reasoning", "kimi-k2-thinking"),
+            ("Kimi K2.6 - latest flagship, multimodal + agent", "kimi-k2.6"),
+            ("Kimi K2.5 - 256K context, strong general", "kimi-k2.5"),
+            ("Custom model ID", "custom"),
+        ],
+    },
     # OpenRouter: fetched dynamically. Azure: any deployed model name.
     "ollama": {
         "quick": [
