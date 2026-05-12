@@ -102,3 +102,16 @@ def test_parse_verdict_no_catalyst_flag_when_absent():
     text = "**Rating:** **Hold**\n\nConfirmed Q1 earnings drive the thesis."
     v = parse_verdict(text)
     assert v.has_unconfirmed_catalyst is False
+
+
+def test_parse_verdict_handles_bold_label_with_external_colon():
+    # **Rating**: Hold (closing ** before the colon, mimo format)
+    text = "**Rating**: Hold\n\nrationale follows..."
+    v = parse_verdict(text)
+    assert v.rating == "HOLD"
+
+
+def test_parse_verdict_handles_bold_label_with_external_colon_overweight():
+    text = "**Rating**: Overweight\n\nthesis..."
+    v = parse_verdict(text)
+    assert v.rating == "OVERWEIGHT"

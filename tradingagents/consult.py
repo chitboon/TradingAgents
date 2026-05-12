@@ -4,6 +4,10 @@ This module is pure-Python (no LLM dependencies) so it can be imported and
 unit-tested without touching any provider SDK.
 """
 
+import re
+from dataclasses import dataclass
+
+
 PROVIDER_PROFILES: dict[str, dict[str, str]] = {
     "mimo": {
         "llm_provider": "mimo",
@@ -31,10 +35,6 @@ def provider_profile(name: str) -> dict[str, str]:
     return dict(PROVIDER_PROFILES[name])
 
 
-import re
-from dataclasses import dataclass
-
-
 RATINGS_SCALE = {
     "BUY": 2,
     "OVERWEIGHT": 1,
@@ -51,7 +51,7 @@ _RATING_ALIASES = {
 }
 
 _RATING_PATTERN = re.compile(
-    r"\*{0,2}(?:Rating|Recommendation|Action|Final\s+(?:Rating|Trading\s+Decision))\s*[:\-]\s*(?:\*{0,2}\s*)*"
+    r"\*{0,2}(?:Rating|Recommendation|Action|Final\s+(?:Rating|Trading\s+Decision))\*{0,2}\s*[:\-]\s*(?:\*{0,2}\s*)*"
     r"(BUY|OVERWEIGHT|HOLD|UNDERWEIGHT|SELL|REDUCE|TRIM|ACCUMULATE|ADD)(?:\s*\*{0,2})*",
     re.IGNORECASE,
 )
@@ -67,6 +67,10 @@ class Verdict:
     """Parsed rating from a Portfolio Manager decision document."""
     rating: str  # one of RATINGS_SCALE keys, or "UNKNOWN"
     score: int | None
+    # Word-presence signal only ("rumored", "unconfirmed", etc.). Does not
+    # distinguish present-tense unconfirmed catalysts from prose discussing
+    # historically-rumored events. Downstream consumers should treat this
+    # as a flag to look closer, not as a definitive judgement.
     has_unconfirmed_catalyst: bool
 
 
