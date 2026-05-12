@@ -56,6 +56,13 @@ _RATING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_RATING_PROSE_PATTERN = re.compile(
+    r"\b(?:final\s+(?:trading\s+)?decision\s+is|recommendation\s+is)"
+    r"\s+(?:a\s+|the\s+)?(?:clear\s+|firm\s+|strong\s+)?"
+    r"\*{0,2}(BUY|OVERWEIGHT|HOLD|UNDERWEIGHT|SELL|REDUCE|TRIM|ACCUMULATE|ADD)\*{0,2}\b",
+    re.IGNORECASE,
+)
+
 _UNCONFIRMED_CATALYST_PATTERN = re.compile(
     r"\b(rumor(?:ed|s)?|unconfirmed|alleged(?:ly)?|reportedly)\b",
     re.IGNORECASE,
@@ -76,7 +83,7 @@ class Verdict:
 
 def parse_verdict(text: str) -> Verdict:
     """Extract the binding rating from a 5_portfolio/decision.md body."""
-    match = _RATING_PATTERN.search(text)
+    match = _RATING_PATTERN.search(text) or _RATING_PROSE_PATTERN.search(text)
     if not match:
         return Verdict(rating="UNKNOWN", score=None, has_unconfirmed_catalyst=False)
 

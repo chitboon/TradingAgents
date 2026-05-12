@@ -115,3 +115,22 @@ def test_parse_verdict_handles_bold_label_with_external_colon_overweight():
     text = "**Rating**: Overweight\n\nthesis..."
     v = parse_verdict(text)
     assert v.rating == "OVERWEIGHT"
+
+
+def test_parse_verdict_prose_final_decision_is_hold():
+    text = "After review, the final trading decision is a clear **Hold**.\n\nrationale..."
+    v = parse_verdict(text)
+    assert v.rating == "HOLD"
+
+
+def test_parse_verdict_prose_recommendation_is_buy():
+    text = "The recommendation is **Buy** based on confirmed catalysts."
+    v = parse_verdict(text)
+    assert v.rating == "BUY"
+
+
+def test_parse_verdict_prose_does_not_match_inside_unrelated_text():
+    # 'decision is a' without one of the rating words should not match.
+    text = "The decision is a hard one. No clear answer here."
+    v = parse_verdict(text)
+    assert v.rating == "UNKNOWN"
