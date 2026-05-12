@@ -119,3 +119,20 @@ def classify_disagreement(primary: Verdict, secondary: Verdict) -> Disagreement:
     catalyst_flag = primary.has_unconfirmed_catalyst or secondary.has_unconfirmed_catalyst
     suggests_synthesis = (kind == "INVERTED") or catalyst_flag
     return Disagreement(kind=kind, distance=distance, suggests_synthesis=suggests_synthesis)
+
+
+def decide_secondary(primary: Verdict, second_opinion: str) -> bool:
+    """Conservation policy. Decides whether to fire the secondary provider.
+
+    second_opinion is one of:
+      - "no":   never run secondary
+      - "yes":  always run secondary
+      - "auto": run only when primary verdict is non-Hold (or unparseable)
+    """
+    if second_opinion == "no":
+        return False
+    if second_opinion == "yes":
+        return True
+    if second_opinion == "auto":
+        return primary.rating != "HOLD"
+    raise ValueError(f"second_opinion must be 'no'/'yes'/'auto', got {second_opinion!r}")

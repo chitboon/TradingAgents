@@ -199,3 +199,37 @@ def test_classify_unknown_either_side_returns_unknown():
 def test_classify_distance_3_is_inverted():
     d = classify_disagreement(_verdict("BUY"), _verdict("UNDERWEIGHT"))
     assert d.kind == "INVERTED"
+
+
+from tradingagents.consult import decide_secondary
+
+
+def test_decide_secondary_no_setting_always_skips():
+    assert decide_secondary(_verdict("BUY"), "no") is False
+    assert decide_secondary(_verdict("HOLD"), "no") is False
+    assert decide_secondary(_verdict("SELL"), "no") is False
+
+
+def test_decide_secondary_yes_setting_always_runs():
+    assert decide_secondary(_verdict("BUY"), "yes") is True
+    assert decide_secondary(_verdict("HOLD"), "yes") is True
+
+
+def test_decide_secondary_auto_skips_hold():
+    assert decide_secondary(_verdict("HOLD"), "auto") is False
+
+
+def test_decide_secondary_auto_runs_non_hold():
+    assert decide_secondary(_verdict("BUY"), "auto") is True
+    assert decide_secondary(_verdict("OVERWEIGHT"), "auto") is True
+    assert decide_secondary(_verdict("UNDERWEIGHT"), "auto") is True
+    assert decide_secondary(_verdict("SELL"), "auto") is True
+
+
+def test_decide_secondary_auto_runs_unknown_to_get_a_parseable_second_view():
+    assert decide_secondary(_verdict("UNKNOWN"), "auto") is True
+
+
+def test_decide_secondary_unknown_setting_raises():
+    with pytest.raises(ValueError):
+        decide_secondary(_verdict("HOLD"), "maybe")
