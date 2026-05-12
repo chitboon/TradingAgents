@@ -25,6 +25,7 @@ PROVIDER_PROFILES: dict[str, dict[str, str]] = {
 
 def provider_profile(name: str) -> dict[str, str]:
     """Return the {llm_provider, shallow_thinker, deep_thinker} triple for a provider name."""
+    name = name.lower()
     if name not in PROVIDER_PROFILES:
         raise ValueError(f"unknown provider: {name!r} (known: {sorted(PROVIDER_PROFILES)})")
     return dict(PROVIDER_PROFILES[name])

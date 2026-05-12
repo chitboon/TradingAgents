@@ -1364,8 +1364,8 @@ def scout(
     language: str = typer.Option("English", "--language", help="Output language for reports."),
     provider: str = typer.Option("mimo", "--provider", help="LLM provider: mimo, deepseek, or kimi."),
 ):
-    """Quick screening run. Depth=1 across all phases, MiMo for both quick and
-    deep think (deep is auto-demoted at depth=1 anyway). ~5–7 LLM calls.
+    """Quick screening run. Depth=1 across all phases, configurable provider
+    (default MiMo; deep model is auto-demoted at depth=1 anyway). ~5–7 LLM calls.
     Auto-saves the report; no prompts.
     """
     selections = _build_headless_selections(
@@ -1394,8 +1394,8 @@ def review(
     provider: str = typer.Option("mimo", "--provider", help="LLM provider: mimo, deepseek, or kimi."),
 ):
     """Pre-trade conviction run. Multi-round debate + risk discussion, deep
-    model on managers (mimo-v2.5-pro). ~12–18 LLM calls. Auto-saves the
-    report; no prompts.
+    model on managers (configurable via --provider; default mimo-v2.5-pro).
+    ~12–18 LLM calls. Auto-saves the report; no prompts.
     """
     selections = _build_headless_selections(
         ticker=ticker,

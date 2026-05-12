@@ -38,3 +38,8 @@ def test_provider_profile_kimi_uses_k25_and_thinking():
 def test_provider_profile_unknown_raises():
     with pytest.raises(ValueError, match="unknown provider"):
         provider_profile("anthropic")
+
+
+def test_provider_profile_is_case_insensitive():
+    assert provider_profile("DeepSeek") == provider_profile("deepseek")
+    assert provider_profile("MIMO") == provider_profile("mimo")
