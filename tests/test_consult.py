@@ -233,3 +233,82 @@ def test_decide_secondary_auto_runs_unknown_to_get_a_parseable_second_view():
 def test_decide_secondary_unknown_setting_raises():
     with pytest.raises(ValueError):
         decide_secondary(_verdict("HOLD"), "maybe")
+
+
+from tradingagents.consult import format_summary
+
+
+def test_format_summary_solo_when_no_secondary():
+    primary = _verdict("HOLD")
+    out = format_summary(
+        ticker="AAPL",
+        analysis_date="2026-05-12",
+        primary_provider="mimo",
+        primary_verdict=primary,
+        primary_dir="/tmp/reports/AAPL_x",
+        secondary_provider=None,
+        secondary_verdict=None,
+        secondary_dir=None,
+        disagreement=None,
+    )
+    assert "AAPL" in out
+    assert "mimo" in out.lower()
+    assert "HOLD" in out
+    assert "second opinion skipped" in out.lower()
+
+
+def test_format_summary_compare_with_agree_does_not_suggest_synthesis():
+    primary = _verdict("HOLD")
+    secondary = _verdict("HOLD")
+    d = Disagreement(kind="AGREE", distance=0, suggests_synthesis=False)
+    out = format_summary(
+        ticker="AAPL",
+        analysis_date="2026-05-12",
+        primary_provider="mimo",
+        primary_verdict=primary,
+        primary_dir="/p",
+        secondary_provider="deepseek",
+        secondary_verdict=secondary,
+        secondary_dir="/s",
+        disagreement=d,
+    )
+    assert "AGREE" in out
+    # No synthesis recommendation block when suggests_synthesis is False
+    assert "Claude meta-synthesis recommended" not in out
+
+
+def test_format_summary_compare_with_inverted_suggests_synthesis():
+    primary = _verdict("OVERWEIGHT")
+    secondary = _verdict("UNDERWEIGHT")
+    d = Disagreement(kind="INVERTED", distance=2, suggests_synthesis=True)
+    out = format_summary(
+        ticker="1398.HK",
+        analysis_date="2026-05-12",
+        primary_provider="mimo",
+        primary_verdict=primary,
+        primary_dir="/p",
+        secondary_provider="deepseek",
+        secondary_verdict=secondary,
+        secondary_dir="/s",
+        disagreement=d,
+    )
+    assert "INVERTED" in out
+    assert "Claude" in out
+    assert "1398.HK" in out
+
+
+def test_format_summary_references_both_report_paths():
+    d = Disagreement(kind="ADJACENT", distance=1, suggests_synthesis=False)
+    out = format_summary(
+        ticker="GOOGL",
+        analysis_date="2026-05-12",
+        primary_provider="mimo",
+        primary_verdict=_verdict("HOLD"),
+        primary_dir="/path/to/mimo-report",
+        secondary_provider="deepseek",
+        secondary_verdict=_verdict("BUY"),
+        secondary_dir="/path/to/deepseek-report",
+        disagreement=d,
+    )
+    assert "/path/to/mimo-report" in out
+    assert "/path/to/deepseek-report" in out

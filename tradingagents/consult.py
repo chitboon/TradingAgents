@@ -136,3 +136,53 @@ def decide_secondary(primary: Verdict, second_opinion: str) -> bool:
     if second_opinion == "auto":
         return primary.rating != "HOLD"
     raise ValueError(f"second_opinion must be 'no'/'yes'/'auto', got {second_opinion!r}")
+
+
+def format_summary(
+    ticker: str,
+    analysis_date: str,
+    primary_provider: str,
+    primary_verdict: Verdict,
+    primary_dir: str,
+    secondary_provider: str | None,
+    secondary_verdict: Verdict | None,
+    secondary_dir: str | None,
+    disagreement: Disagreement | None,
+) -> str:
+    """Markdown summary block printed at the end of a consult run."""
+    lines = [
+        f"# Consult summary: {ticker} ({analysis_date})",
+        "",
+        f"**{primary_provider}** verdict: **{primary_verdict.rating}**",
+        f"  report: `{primary_dir}`",
+    ]
+
+    if secondary_verdict is None:
+        lines += [
+            "",
+            "_second opinion skipped (conservation policy: Hold on primary, or --second-opinion=no)_",
+        ]
+        return "\n".join(lines)
+
+    lines += [
+        "",
+        f"**{secondary_provider}** verdict: **{secondary_verdict.rating}**",
+        f"  report: `{secondary_dir}`",
+        "",
+        f"Disagreement: **{disagreement.kind}**"
+        + (f" (distance={disagreement.distance})" if disagreement.distance is not None else ""),
+    ]
+
+    if disagreement.suggests_synthesis:
+        lines += [
+            "",
+            "## Claude meta-synthesis recommended",
+            "",
+            "The two providers disagree in a way that averaging would obscure.",
+            "Open the two `5_portfolio/decision.md` files in a Claude Code chat and ask:",
+            "",
+            f"> Compare these two trade_review verdicts on {ticker}. Identify the disagreement",
+            "> class (time-horizon / signal-weighting / catalyst-dependence) and recommend",
+            "> action, wait, or hedge — not a third forecast.",
+        ]
+    return "\n".join(lines)
