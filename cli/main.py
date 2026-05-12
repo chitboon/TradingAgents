@@ -30,6 +30,7 @@ from tradingagents.dataflows.ticker_validation import (
     validate_ticker,
 )
 from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.consult import provider_profile
 from cli.models import AnalystType
 from cli.utils import *
 from cli.announcements import fetch_announcements, display_announcements
@@ -1309,6 +1310,7 @@ def _build_headless_selections(
     risk_rounds: int,
     deep_model_at_depth_1: bool,
     concise_analyst_prompts: bool = False,
+    provider: str = "mimo",
 ) -> dict:
     """Pre-build the selections dict that ``run_analysis`` would otherwise
     collect interactively. Defaults bake in MiMo as the primary provider
@@ -1344,10 +1346,8 @@ def _build_headless_selections(
         "research_depth": max(debate_rounds, risk_rounds),  # legacy fallback
         "max_debate_rounds": debate_rounds,
         "max_risk_discuss_rounds": risk_rounds,
-        "llm_provider": "mimo",
+        **provider_profile(provider),
         "backend_url": None,  # provider-default endpoint
-        "shallow_thinker": "mimo-v2.5",
-        "deep_thinker": "mimo-v2.5-pro",
         "google_thinking_level": None,
         "openai_reasoning_effort": None,
         "anthropic_effort": None,
@@ -1362,6 +1362,7 @@ def scout(
     ticker: str = typer.Argument(..., help="Ticker symbol, including exchange suffix (e.g. AAPL, 0700.HK, 600519.SS)."),
     date: Optional[str] = typer.Option(None, "--date", help="Analysis date YYYY-MM-DD (default: today)."),
     language: str = typer.Option("English", "--language", help="Output language for reports."),
+    provider: str = typer.Option("mimo", "--provider", help="LLM provider: mimo, deepseek, or kimi."),
 ):
     """Quick screening run. Depth=1 across all phases, MiMo for both quick and
     deep think (deep is auto-demoted at depth=1 anyway). ~5–7 LLM calls.
@@ -1378,6 +1379,7 @@ def scout(
         # cut downstream input cost across the manager phase, and the
         # action / evidence / risk format suits screening.
         concise_analyst_prompts=True,
+        provider=provider,
     )
     run_analysis(selections=selections, headless=True)
 
@@ -1389,6 +1391,7 @@ def review(
     language: str = typer.Option("English", "--language", help="Output language for reports."),
     debate_rounds: int = typer.Option(3, "--debate-rounds", help="Bull/Bear debate depth."),
     risk_rounds: int = typer.Option(2, "--risk-rounds", help="Aggressive/Conservative/Neutral debate depth."),
+    provider: str = typer.Option("mimo", "--provider", help="LLM provider: mimo, deepseek, or kimi."),
 ):
     """Pre-trade conviction run. Multi-round debate + risk discussion, deep
     model on managers (mimo-v2.5-pro). ~12–18 LLM calls. Auto-saves the
@@ -1401,6 +1404,7 @@ def review(
         debate_rounds=debate_rounds,
         risk_rounds=risk_rounds,
         deep_model_at_depth_1=True,  # not relevant when depth>=2, harmless to set
+        provider=provider,
     )
     run_analysis(selections=selections, headless=True)
 
