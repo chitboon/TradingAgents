@@ -731,6 +731,23 @@ def save_report_to_disk(final_state, ticker: str, save_path: Path):
     return save_path / "complete_report.md"
 
 
+def _latest_headless_report_dir(ticker: str) -> Optional[Path]:
+    """Find the most recently created `reports/<ticker>_YYYYMMDD_HHMMSS/` directory.
+
+    Used by `consult` to locate the directory that `run_analysis` (in headless
+    mode) just wrote. Returns None if no such directory exists.
+    """
+    base = Path.cwd() / "reports"
+    if not base.exists():
+        return None
+    candidates = sorted(
+        (p for p in base.iterdir() if p.is_dir() and p.name.startswith(f"{ticker}_")),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
 def display_complete_report(final_state):
     """Display the complete analysis report sequentially (avoids truncation)."""
     console.print()
@@ -1407,6 +1424,92 @@ def review(
         provider=provider,
     )
     run_analysis(selections=selections, headless=True)
+
+
+@app.command()
+def consult(
+    ticker: str = typer.Argument(..., help="Ticker symbol, including exchange suffix."),
+    date: Optional[str] = typer.Option(None, "--date", help="Analysis date YYYY-MM-DD (default: today)."),
+    language: str = typer.Option("English", "--language", help="Output language for reports."),
+    debate_rounds: int = typer.Option(3, "--debate-rounds", help="Bull/Bear debate depth."),
+    risk_rounds: int = typer.Option(2, "--risk-rounds", help="Aggressive/Conservative/Neutral debate depth."),
+    primary_provider: str = typer.Option("mimo", "--primary-provider", help="LLM provider for the first run."),
+    secondary_provider: str = typer.Option("deepseek", "--secondary-provider", help="LLM provider for the second-opinion run."),
+    second_opinion: str = typer.Option(
+        "auto", "--second-opinion",
+        help="When to fire the secondary provider: auto (default, skip on Hold), yes (always), no (never).",
+    ),
+):
+    """Run trade_review on the primary provider, conditionally fire a
+    secondary, and print a side-by-side summary that flags cases where
+    Claude meta-synthesis is worth the user's time.
+    """
+    from tradingagents.consult import (
+        classify_disagreement,
+        decide_secondary,
+        format_summary,
+        parse_verdict,
+    )
+
+    if date is None:
+        date = datetime.datetime.now().strftime("%Y-%m-%d")
+
+    # 1. Primary run
+    console.print(f"\n[bold cyan]consult: running primary ({primary_provider}) on {ticker}...[/bold cyan]")
+    primary_selections = _build_headless_selections(
+        ticker=ticker,
+        analysis_date=date,
+        output_language=language,
+        debate_rounds=debate_rounds,
+        risk_rounds=risk_rounds,
+        deep_model_at_depth_1=True,
+        provider=primary_provider,
+    )
+    run_analysis(selections=primary_selections, headless=True)
+    primary_dir = _latest_headless_report_dir(ticker)
+    if primary_dir is None:
+        console.print("[red]consult: could not locate primary report directory[/red]")
+        raise typer.Exit(code=1)
+    primary_verdict = parse_verdict((primary_dir / "5_portfolio" / "decision.md").read_text())
+
+    # 2. Decide on secondary
+    if not decide_secondary(primary_verdict, second_opinion):
+        out = format_summary(
+            ticker=ticker, analysis_date=date,
+            primary_provider=primary_provider, primary_verdict=primary_verdict, primary_dir=str(primary_dir),
+            secondary_provider=None, secondary_verdict=None, secondary_dir=None,
+            disagreement=None,
+        )
+        console.print(out)
+        return
+
+    # 3. Secondary run
+    console.print(f"\n[bold cyan]consult: firing secondary ({secondary_provider}) on {ticker}...[/bold cyan]")
+    secondary_selections = _build_headless_selections(
+        ticker=ticker,
+        analysis_date=date,
+        output_language=language,
+        debate_rounds=debate_rounds,
+        risk_rounds=risk_rounds,
+        deep_model_at_depth_1=True,
+        provider=secondary_provider,
+    )
+    run_analysis(selections=secondary_selections, headless=True)
+    secondary_dir = _latest_headless_report_dir(ticker)
+    if secondary_dir is None or secondary_dir == primary_dir:
+        console.print("[red]consult: could not locate distinct secondary report directory[/red]")
+        raise typer.Exit(code=1)
+    secondary_verdict = parse_verdict((secondary_dir / "5_portfolio" / "decision.md").read_text())
+
+    # 4. Classify & print
+    disagreement = classify_disagreement(primary_verdict, secondary_verdict)
+    out = format_summary(
+        ticker=ticker, analysis_date=date,
+        primary_provider=primary_provider, primary_verdict=primary_verdict, primary_dir=str(primary_dir),
+        secondary_provider=secondary_provider, secondary_verdict=secondary_verdict, secondary_dir=str(secondary_dir),
+        disagreement=disagreement,
+    )
+    console.print(out)
 
 
 if __name__ == "__main__":
