@@ -134,3 +134,68 @@ def test_parse_verdict_prose_does_not_match_inside_unrelated_text():
     text = "The decision is a hard one. No clear answer here."
     v = parse_verdict(text)
     assert v.rating == "UNKNOWN"
+
+
+from tradingagents.consult import Disagreement, classify_disagreement, RATINGS_SCALE
+
+
+def _verdict(rating, catalyst=False):
+    return Verdict(
+        rating=rating,
+        score=RATINGS_SCALE.get(rating),
+        has_unconfirmed_catalyst=catalyst,
+    )
+
+
+def test_classify_same_rating_is_agree():
+    d = classify_disagreement(_verdict("HOLD"), _verdict("HOLD"))
+    assert d.kind == "AGREE"
+    assert d.suggests_synthesis is False
+
+
+def test_classify_one_step_apart_is_adjacent():
+    d = classify_disagreement(_verdict("HOLD"), _verdict("OVERWEIGHT"))
+    assert d.kind == "ADJACENT"
+    assert d.suggests_synthesis is False
+
+
+def test_classify_full_inversion_is_inverted():
+    d = classify_disagreement(_verdict("OVERWEIGHT"), _verdict("UNDERWEIGHT"))
+    assert d.kind == "INVERTED"
+    assert d.suggests_synthesis is True
+
+
+def test_classify_buy_vs_sell_is_inverted():
+    d = classify_disagreement(_verdict("BUY"), _verdict("SELL"))
+    assert d.kind == "INVERTED"
+    assert d.suggests_synthesis is True
+
+
+def test_classify_buy_vs_hold_with_catalyst_suggests_synthesis():
+    d = classify_disagreement(
+        _verdict("HOLD"),
+        _verdict("BUY", catalyst=True),
+    )
+    assert d.kind == "INVERTED"  # buy is 2 steps from hold
+    assert d.suggests_synthesis is True
+
+
+def test_classify_hold_vs_overweight_with_catalyst_suggests_synthesis():
+    # ADJACENT but catalyst flag forces synthesis.
+    d = classify_disagreement(
+        _verdict("HOLD"),
+        _verdict("OVERWEIGHT", catalyst=True),
+    )
+    assert d.kind == "ADJACENT"
+    assert d.suggests_synthesis is True
+
+
+def test_classify_unknown_either_side_returns_unknown():
+    d = classify_disagreement(_verdict("HOLD"), _verdict("UNKNOWN"))
+    assert d.kind == "UNKNOWN"
+    assert d.suggests_synthesis is True  # can't tell — surface to human
+
+
+def test_classify_distance_3_is_inverted():
+    d = classify_disagreement(_verdict("BUY"), _verdict("UNDERWEIGHT"))
+    assert d.kind == "INVERTED"

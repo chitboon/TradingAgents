@@ -93,3 +93,29 @@ def parse_verdict(text: str) -> Verdict:
 
     has_catalyst = bool(_UNCONFIRMED_CATALYST_PATTERN.search(text))
     return Verdict(rating=rating, score=score, has_unconfirmed_catalyst=has_catalyst)
+
+
+@dataclass(frozen=True)
+class Disagreement:
+    """Classification of the gap between two verdicts."""
+    kind: str  # "AGREE" | "ADJACENT" | "INVERTED" | "UNKNOWN"
+    distance: int | None  # absolute score diff, or None if either side unknown
+    suggests_synthesis: bool
+
+
+def classify_disagreement(primary: Verdict, secondary: Verdict) -> Disagreement:
+    """Compare two Portfolio Manager verdicts and decide whether Claude synthesis is worth the user's time."""
+    if primary.score is None or secondary.score is None:
+        return Disagreement(kind="UNKNOWN", distance=None, suggests_synthesis=True)
+
+    distance = abs(primary.score - secondary.score)
+    if distance == 0:
+        kind = "AGREE"
+    elif distance == 1:
+        kind = "ADJACENT"
+    else:
+        kind = "INVERTED"
+
+    catalyst_flag = primary.has_unconfirmed_catalyst or secondary.has_unconfirmed_catalyst
+    suggests_synthesis = (kind == "INVERTED") or catalyst_flag
+    return Disagreement(kind=kind, distance=distance, suggests_synthesis=suggests_synthesis)
