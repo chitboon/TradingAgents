@@ -148,6 +148,8 @@ def format_summary(
     secondary_verdict: Verdict | None,
     secondary_dir: str | None,
     disagreement: Disagreement | None,
+    *,
+    skipped_reason: str | None = None,
 ) -> str:
     """Markdown summary block printed at the end of a consult run."""
     lines = [
@@ -158,9 +160,10 @@ def format_summary(
     ]
 
     if secondary_verdict is None:
+        reason = skipped_reason or "conservation policy"
         lines += [
             "",
-            "_second opinion skipped (conservation policy: Hold on primary, or --second-opinion=no)_",
+            f"_second opinion skipped ({reason})_",
         ]
         return "\n".join(lines)
 

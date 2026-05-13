@@ -1,7 +1,25 @@
 # tests/test_consult.py
 import pytest
 
-from tradingagents.consult import PROVIDER_PROFILES, provider_profile, Verdict, parse_verdict
+from tradingagents.consult import (
+    Disagreement,
+    PROVIDER_PROFILES,
+    RATINGS_SCALE,
+    Verdict,
+    classify_disagreement,
+    decide_secondary,
+    format_summary,
+    parse_verdict,
+    provider_profile,
+)
+
+
+def _verdict(rating, catalyst=False):
+    return Verdict(
+        rating=rating,
+        score=RATINGS_SCALE.get(rating),
+        has_unconfirmed_catalyst=catalyst,
+    )
 
 
 def test_provider_profiles_cover_three_providers():
@@ -136,17 +154,6 @@ def test_parse_verdict_prose_does_not_match_inside_unrelated_text():
     assert v.rating == "UNKNOWN"
 
 
-from tradingagents.consult import Disagreement, classify_disagreement, RATINGS_SCALE
-
-
-def _verdict(rating, catalyst=False):
-    return Verdict(
-        rating=rating,
-        score=RATINGS_SCALE.get(rating),
-        has_unconfirmed_catalyst=catalyst,
-    )
-
-
 def test_classify_same_rating_is_agree():
     d = classify_disagreement(_verdict("HOLD"), _verdict("HOLD"))
     assert d.kind == "AGREE"
@@ -201,9 +208,6 @@ def test_classify_distance_3_is_inverted():
     assert d.kind == "INVERTED"
 
 
-from tradingagents.consult import decide_secondary
-
-
 def test_decide_secondary_no_setting_always_skips():
     assert decide_secondary(_verdict("BUY"), "no") is False
     assert decide_secondary(_verdict("HOLD"), "no") is False
@@ -235,9 +239,6 @@ def test_decide_secondary_unknown_setting_raises():
         decide_secondary(_verdict("HOLD"), "maybe")
 
 
-from tradingagents.consult import format_summary
-
-
 def test_format_summary_solo_when_no_secondary():
     primary = _verdict("HOLD")
     out = format_summary(
@@ -255,6 +256,18 @@ def test_format_summary_solo_when_no_secondary():
     assert "mimo" in out.lower()
     assert "HOLD" in out
     assert "second opinion skipped" in out.lower()
+
+
+def test_format_summary_solo_uses_provided_skipped_reason():
+    out = format_summary(
+        ticker="AAPL", analysis_date="2026-05-12",
+        primary_provider="mimo", primary_verdict=_verdict("SELL"), primary_dir="/p",
+        secondary_provider=None, secondary_verdict=None, secondary_dir=None,
+        disagreement=None,
+        skipped_reason="user passed --second-opinion=no",
+    )
+    assert "user passed --second-opinion=no" in out
+    assert "Hold on primary" not in out
 
 
 def test_format_summary_compare_with_agree_does_not_suggest_synthesis():

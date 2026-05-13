@@ -1428,7 +1428,7 @@ def review(
 
 @app.command()
 def consult(
-    ticker: str = typer.Argument(..., help="Ticker symbol, including exchange suffix."),
+    ticker: str = typer.Argument(..., help="Ticker symbol, including exchange suffix (e.g. AAPL, 0700.HK, 600519.SS)."),
     date: Optional[str] = typer.Option(None, "--date", help="Analysis date YYYY-MM-DD (default: today)."),
     language: str = typer.Option("English", "--language", help="Output language for reports."),
     debate_rounds: int = typer.Option(3, "--debate-rounds", help="Bull/Bear debate depth."),
@@ -1442,7 +1442,9 @@ def consult(
 ):
     """Run trade_review on the primary provider, conditionally fire a
     secondary, and print a side-by-side summary that flags cases where
-    Claude meta-synthesis is worth the user's time.
+    Claude meta-synthesis is worth the user's time. ~24–36 LLM calls
+    when both providers run; ~12–18 when the secondary is skipped.
+    20–25 min worst case wall time.
     """
     from tradingagents.consult import (
         classify_disagreement,
@@ -1470,15 +1472,28 @@ def consult(
     if primary_dir is None:
         console.print("[red]consult: could not locate primary report directory[/red]")
         raise typer.Exit(code=1)
-    primary_verdict = parse_verdict((primary_dir / "5_portfolio" / "decision.md").read_text())
+    decision_path = primary_dir / "5_portfolio" / "decision.md"
+    try:
+        primary_verdict = parse_verdict(decision_path.read_text())
+    except FileNotFoundError:
+        console.print(
+            f"[red]consult: primary run did not produce a Portfolio Manager decision "
+            f"at {decision_path} — check the run log above for errors.[/red]"
+        )
+        raise typer.Exit(code=1)
 
     # 2. Decide on secondary
     if not decide_secondary(primary_verdict, second_opinion):
+        if second_opinion == "no":
+            reason = "user passed --second-opinion=no"
+        else:
+            reason = f"primary verdict is {primary_verdict.rating} (conservation policy)"
         out = format_summary(
             ticker=ticker, analysis_date=date,
             primary_provider=primary_provider, primary_verdict=primary_verdict, primary_dir=str(primary_dir),
             secondary_provider=None, secondary_verdict=None, secondary_dir=None,
             disagreement=None,
+            skipped_reason=reason,
         )
         console.print(out)
         return
@@ -1499,7 +1514,15 @@ def consult(
     if secondary_dir is None or secondary_dir == primary_dir:
         console.print("[red]consult: could not locate distinct secondary report directory[/red]")
         raise typer.Exit(code=1)
-    secondary_verdict = parse_verdict((secondary_dir / "5_portfolio" / "decision.md").read_text())
+    decision_path = secondary_dir / "5_portfolio" / "decision.md"
+    try:
+        secondary_verdict = parse_verdict(decision_path.read_text())
+    except FileNotFoundError:
+        console.print(
+            f"[red]consult: secondary run did not produce a Portfolio Manager decision "
+            f"at {decision_path} — check the run log above for errors.[/red]"
+        )
+        raise typer.Exit(code=1)
 
     # 4. Classify & print
     disagreement = classify_disagreement(primary_verdict, secondary_verdict)
