@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# trade_consult — multi-provider conviction run with diff summary.
+#
+# Usage:
+#   trade_consult TICKER [--date YYYY-MM-DD] [--language LANG]
+#                        [--debate-rounds N] [--risk-rounds N]
+#                        [--primary-provider mimo|deepseek|kimi]
+#                        [--secondary-provider mimo|deepseek|kimi]
+#                        [--second-opinion auto|yes|no]
+#
+# Wires through to `python -m cli.main consult`. Defaults:
+#   primary    = MiMo
+#   secondary  = DeepSeek
+#   second-opinion = auto (skip on Hold)
+#   debate-rounds  = 3, risk-rounds = 2
+# Auto-saves both reports under ./reports/ and prints a diff summary.
+#
+# Env vars consumed (via .env, loaded automatically by the CLI):
+#   MIMO_API_KEY        required for the primary provider
+#   KIMI_API_KEY        optional, enables fallback chain
+#   DEEPSEEK_API_KEY    optional, last-resort fallback (PAYG billing)
+
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: $(basename "$0") TICKER [--date YYYY-MM-DD] [--language LANG]" >&2
+    echo "       [--debate-rounds N] [--risk-rounds N]" >&2
+    echo "       [--primary-provider P] [--secondary-provider P] [--second-opinion auto|yes|no]" >&2
+    exit 2
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+cd "${REPO_ROOT}"
+
+# If the active python is missing project deps, fall back to the
+# tradingagents conda env. Lets the wrapper work from any shell state.
+if ! python -c "import yfinance" 2>/dev/null; then
+    if command -v conda >/dev/null 2>&1; then
+        CONDA_BASE="$(conda info --base 2>/dev/null || true)"
+        if [[ -n "${CONDA_BASE}" && -x "${CONDA_BASE}/envs/tradingagents/bin/python" ]]; then
+            export PATH="${CONDA_BASE}/envs/tradingagents/bin:${PATH}"
+        fi
+    fi
+fi
+
+exec python -m cli.main consult "$@"
